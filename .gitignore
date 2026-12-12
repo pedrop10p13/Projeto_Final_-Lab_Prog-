@@ -1,0 +1,9 @@
+*.o
+*.d
+*.a
+*.exe
+/encoder
+/decoder
+/avaliador
+/teste
+/teste_local.*

@@ -1,0 +1,81 @@
+/*********************************************************/
+/* Alunos: Claudio, Pedro, Davi e Miguel (completar)      */
+/* Matriculas: preencher                                 */
+/* Avaliacao 04: Trabalho Final                          */
+/* 04.505.23 - 2026.2 - Prof. Daniel Ferreira             */
+/* Compilador: preencher nome e versao                   */
+/*********************************************************/
+
+#include "btc.h"
+#include <assert.h>
+#include <string.h>
+
+int main(void) {
+    const char *bin = "teste_local.bin";
+    const char *pgm = "teste_local.pgm";
+    const unsigned char cab[] = {7,2,8};
+    const unsigned char bloco[] = {194,25,0xc7,0x11};
+    const unsigned char pixels[] = {194,194,25,25,25,194,194,194,25,25,25,194,25,25,25,194};
+    FILE *f = fopen(bin, "wb");
+    assert(f);
+    fwrite(cab, 1, 3, f);
+    for (int i = 0; i < 1024; i++) fwrite(bloco, 1, 4, f);
+    assert(!fclose(f));
+    ImagemPGM *img = descomprimir_ambtc(bin);
+    assert(img && img->largura == 128 && img->altura == 128);
+    for (int i = 0; i < 16384; i++)
+        assert(img->dados[i] == pixels[(i / 128 % 4) * 4 + i % 4]);
+    liberar_pgm(img);
+
+    for (int e = 2; e <= 7; e++) {
+        int n = 1 << e;
+        Bitstream *bs = abrir_bitstream_escrita(bin);
+        assert(bs);
+        escrever_bits(bs, 7, 8);
+        escrever_bits(bs, e, 8);
+        escrever_bits(bs, 7, 8);
+        for (int y = 0; y < 128; y += n) {
+            for (int x = 0; x < 128; x += n) {
+                escrever_bits(bs, 17, 7);
+                escrever_bits(bs, 5, 7);
+                for (int j = 0; j < n; j++)
+                    for (int i = 0; i < n; i++)
+                        escrever_bits(bs, (y + j + x + i) % 3 != 0, 1);
+            }
+        }
+        assert(fechar_bitstream_escrita(bs));
+        img = descomprimir_ambtc(bin);
+        assert(img);
+        for (int i = 0; i < 16384; i++)
+            assert(img->dados[i] == ((i / 128 + i % 128) % 3 ? 35 : 11));
+        img->dados[0] = 10;
+        assert(salvar_pgm(pgm, img));
+        ImagemPGM *copia = ler_pgm(pgm);
+        assert(copia && !memcmp(copia->dados, img->dados, 16384));
+        liberar_pgm(copia);
+        liberar_pgm(img);
+    }
+    f = fopen(pgm, "wb");
+    assert(f);
+    fprintf(f, "P2\n# teste\n128 128\n255\n");
+    for (int i = 0; i < 2048; i++) fprintf(f, "1 2 3 4 5 6 7 8 # linha\n");
+    fclose(f);
+    img = ler_pgm(pgm);
+    assert(img && img->dados[16383] == 8);
+    liberar_pgm(img);
+    f = fopen(bin, "wb");
+    assert(f);
+    fwrite(cab, 1, 3, f);
+    fwrite(bloco, 1, 4, f);
+    fclose(f);
+    assert(!descomprimir_ambtc(bin));
+    f = fopen(bin, "wb");
+    assert(f);
+    fputs("XYZ", f);
+    fclose(f);
+    assert(!descomprimir_ambtc(bin));
+    remove(bin);
+    remove(pgm);
+    puts("Testes da biblioteca e do decoder OK");
+    return 0;
+}

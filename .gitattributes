@@ -1,0 +1,4 @@
+* text=auto
+*.pgm binary
+*.bin binary
+Makefile text eol=lf

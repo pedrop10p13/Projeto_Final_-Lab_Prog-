@@ -1,0 +1,65 @@
+/*********************************************************/
+/* Alunos: Claudio, Pedro, Davi e Miguel (completar)      */
+/* Matriculas: preencher                                 */
+/* Avaliacao 04: Trabalho Final                          */
+/* 04.505.23 - 2026.2 - Prof. Daniel Ferreira             */
+/* Compilador: preencher nome e versao                   */
+/*********************************************************/
+
+#include "btc.h"
+
+int ler_cabecalho(Bitstream *bs, Parametros *p) {
+    unsigned lado = ler_bits(bs, 8);
+    unsigned bloco = ler_bits(bs, 8);
+    unsigned bits = ler_bits(bs, 8);
+    if (bs->erro || lado < 7 || lado > 10 || bloco < 2 || bloco > lado
+        || bits < 1 || bits > 8) return 0;
+    p->lado = 1 << lado;
+    p->bloco = 1 << bloco;
+    p->bits = (int)bits;
+    return 1;
+}
+
+static unsigned char ler_tom(Bitstream *bs, int bits) {
+    unsigned codigo = ler_bits(bs, bits);
+    unsigned passo = 1u << (8 - bits);
+    return (unsigned char)(codigo * passo + passo / 2);
+}
+
+static int reconstruir_bloco(Bitstream *bs, ImagemPGM *img, Parametros p, int x, int y) {
+    unsigned char alto = ler_tom(bs, p.bits);
+    unsigned char baixo = ler_tom(bs, p.bits);
+    if (bs->erro || alto < baixo) return 0;
+    for (int dy = 0; dy < p.bloco; dy++) {
+        int inicio = (y + dy) * p.lado + x;
+        for (int dx = 0; dx < p.bloco; dx++) {
+            unsigned bit = ler_bits(bs, 1);
+            if (bs->erro) return 0;
+            img->dados[inicio + dx] = bit ? alto : baixo;
+        }
+    }
+    return 1;
+}
+
+ImagemPGM *descomprimir_ambtc(const char *entrada) {
+    Bitstream *bs = abrir_bitstream_leitura(entrada);
+    if (!bs) return NULL;
+    Parametros p;
+    ImagemPGM *img = NULL;
+    if (!ler_cabecalho(bs, &p)) goto fim;
+    img = criar_pgm(p.lado, 255);
+    if (!img) goto fim;
+    for (int y = 0; y < p.lado; y += p.bloco)
+        for (int x = 0; x < p.lado; x += p.bloco)
+            if (!reconstruir_bloco(bs, img, p, x, y)) goto invalido;
+
+    if (bs->bits_no_buffer && ler_bits(bs, bs->bits_no_buffer) != 0) goto invalido;
+    if (fgetc(bs->arquivo) != EOF || ferror(bs->arquivo)) goto invalido;
+    goto fim;
+invalido:
+    liberar_pgm(img);
+    img = NULL;
+fim:
+    fechar_bitstream_leitura(bs);
+    return img;
+}

@@ -93,6 +93,35 @@ int main(void) {
         assert(erro == erros[i]);
         liberar_pgm(rec);
     }
+    assert(comprimir_ambtc(img, bin, 4, ADAPTATIVO));
+    f = fopen(bin, "rb");
+    assert(f && !fseek(f, 0, SEEK_END) && ftell(f) <= 16384);
+    fclose(f);
+    ImagemPGM *auto_img = descomprimir_ambtc(bin);
+    assert(auto_img);
+    long erro_auto = 0;
+    for (int j = 0; j < 65536; j++) {
+        int d = img->dados[j] - auto_img->dados[j];
+        erro_auto += d * d;
+    }
+    assert(erro_auto < erros[1]);
+    liberar_pgm(auto_img);
+    assert(!comprimir_ambtc(img, bin, 8, ADAPTATIVO));
+    memset(img->dados, 128, 65536);
+    assert(comprimir_ambtc(img, bin, 4, ADAPTATIVO));
+    auto_img = descomprimir_ambtc(bin);
+    assert(auto_img && !memcmp(img->dados, auto_img->dados, 65536));
+    liberar_pgm(auto_img);
+    Bitstream *corrompido = abrir_bitstream_escrita(bin);
+    assert(corrompido);
+    escrever_bits(corrompido, 7, 8);
+    escrever_bits(corrompido, 2, 8);
+    escrever_bits(corrompido, ADAPTATIVO, 8);
+    escrever_bits(corrompido, 7, 3);
+    escrever_bits(corrompido, 0, 24);
+    escrever_bits(corrompido, 43046721u, 26);
+    assert(fechar_bitstream_escrita(corrompido));
+    assert(!descomprimir_ambtc(bin));
     liberar_pgm(img);
     remove(bin);
     remove(pgm);

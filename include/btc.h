@@ -8,6 +8,7 @@
 
 #ifndef BTC_H
 #define BTC_H
+#define ADAPTATIVO 128
 #include "pgm.h"
 #include "bitstream.h"
 

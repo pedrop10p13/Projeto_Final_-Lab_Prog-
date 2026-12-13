@@ -13,7 +13,7 @@ int ler_cabecalho(Bitstream *bs, Parametros *p) {
     unsigned bloco = ler_bits(bs, 8);
     unsigned bits = ler_bits(bs, 8);
     if (bs->erro || lado < 7 || lado > 10 || bloco < 2 || bloco > lado
-        || bits < 1 || bits > 8) return 0;
+        || bits < 1 || (bits > 8 && !(bits == ADAPTATIVO && bloco == 2))) return 0;
     p->lado = 1 << lado;
     p->bloco = 1 << bloco;
     p->bits = (int)bits;
@@ -27,6 +27,26 @@ static unsigned char ler_tom(Bitstream *bs, int bits) {
 }
 
 static int reconstruir_bloco(Bitstream *bs, ImagemPGM *img, Parametros p, int x, int y) {
+    if (p.bits == ADAPTATIVO) {
+        if (!ler_bits(bs, 1)) p.bits = 7;
+        else if (!ler_bits(bs, 1)) {
+            unsigned char t = (unsigned char)ler_bits(bs, 8);
+            for (int i = 0; i < 16; i++)
+                img->dados[(y + i / 4) * p.lado + x + i % 4] = t;
+            return !bs->erro;
+        } else if (!ler_bits(bs, 1)) p.bits = 8;
+        else {
+            unsigned char tons[3];
+            for (int i = 0; i < 3; i++) tons[i] = (unsigned char)ler_bits(bs, 8);
+            unsigned mapa = ler_bits(bs, 26);
+            if (bs->erro || tons[0] > tons[1] || tons[1] > tons[2] || mapa >= 43046721u) return 0;
+            for (int i = 15; i >= 0; i--) {
+                img->dados[(y + i / 4) * p.lado + x + i % 4] = tons[mapa % 3];
+                mapa /= 3;
+            }
+            return 1;
+        }
+    }
     unsigned char alto = ler_tom(bs, p.bits);
     unsigned char baixo = ler_tom(bs, p.bits);
     if (bs->erro || alto < baixo) return 0;

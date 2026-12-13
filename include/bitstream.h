@@ -1,10 +1,10 @@
-/*********************************************************/
-/* Alunos: Claudio, Pedro, Davi e Miguel (completar)      */
-/* Matriculas: preencher                                 */
-/* Avaliacao 04: Trabalho Final                          */
-/* 04.505.23 - 2026.2 - Prof. Daniel Ferreira             */
-/* Compilador: preencher nome e versao                   */
-/*********************************************************/
+/****************************************************************************************************************************/
+/* Alunos: Claudio Igor Garcês Cariolano, Pedro Vinicius da Silva Gonçalves, Davi Guilherme Alencar e Miguel Silveira Sales */
+/* Matriculas: 20261045050060, 20261045050590, 20261045050086, 20261045050256                                               */
+/* Avaliacao 04: Trabalho Final                                                                                             */
+/* 04.505.23 - 2026.2 - Prof. Daniel Ferreira                                                                               */
+/* Compilador: gcc 13.2.0                                                                                                   */
+/****************************************************************************************************************************/
 
 #ifndef BITSTREAM_H
 #define BITSTREAM_H

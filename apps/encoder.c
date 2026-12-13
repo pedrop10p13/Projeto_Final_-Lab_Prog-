@@ -1,67 +1,35 @@
-#include <stdio.h>
-#include "pgm.h"
+/*********************************************************/
+/* Alunos: Claudio, Pedro, Davi e Miguel (completar)      */
+/* Matriculas: preencher                                 */
+/* Avaliacao 04: Trabalho Final                          */
+/* 04.505.23 - 2026.2 - Prof. Daniel Ferreira             */
+/* Compilador: preencher nome e versao                   */
+/*********************************************************/
 
-#define TAM 4
+#include "btc.h"
+#include <stdlib.h>
+#include <string.h>
 
-int main(int argc, char *argv[]) {
-    ImagemPGM *img;
+static int parametro(const char *s) {
+    char *fim;
+    long n = strtol(s, &fim, 10);
+    return *fim || n < 1 || n > 1024 ? 0 : (int)n;
+}
 
-    unsigned char bloco[TAM][TAM];
-
-    int soma;
-    double media;
-
-    if (argc != 2) {
-        puts("Uso: encoder.exe imagem.pgm");
+int main(int argc, char **argv) {
+    if (argc < 3 || argc > 5 || !strcmp(argv[1], argv[2])) {
+        fprintf(stderr, "Uso: %s entrada.pgm saida.bin [bloco] [bits]\n", argv[0]);
         return 1;
     }
-
-    img = ler_pgm(argv[1]);
-
-    if (img == NULL) {
-        puts("Erro ao abrir a imagem.");
+    int bloco = argc > 3 ? parametro(argv[3]) : 4;
+    int bits = argc > 4 ? parametro(argv[4]) : 8;
+    ImagemPGM *img = ler_pgm(argv[1]);
+    if (!img) {
+        fprintf(stderr, "Confira o arquivo P2/P5 quadrado, lado 128/256/512/1024 e maxval 1 a 255.\n");
         return 1;
     }
-
-    if (img->largura % TAM != 0 || img->altura % TAM != 0) {
-        puts("As dimensoes da imagem devem ser multiplas de 4.");
-        liberar_pgm(img);
-        return 1;
-    }
-
-    for (int y_bloco = 0; y_bloco < TAM; y_bloco += TAM) {
-        for (int x_bloco = 0; x_bloco < TAM; x_bloco += TAM) {
-
-            soma = 0;
-
-            for (int y = 0; y < TAM; y++) {
-                for (int x = 0; x < TAM; x++) {
-
-                    int posicao = (y_bloco + y) * img->largura + (x_bloco + x);
-
-                    bloco[y][x] = img->dados[posicao];
-
-                    soma += bloco[y][x];
-                }
-            }
-
-            media = (double) soma / (TAM * TAM);
-
-            puts("\nBloco:");
-
-            for (int y = 0; y < TAM; y++) {
-                for (int x = 0; x < TAM; x++) {
-                    printf("%3u ", (unsigned) bloco[y][x]);
-                }
-                printf("\n");
-            }
-
-            printf("Soma: %d\n", soma);
-            printf("Media: %.2f\n", media);
-        }
-    }
-
+    int ok = comprimir_ambtc(img, argv[2], bloco, bits);
     liberar_pgm(img);
-
-    return 0;
+    if (!ok) fprintf(stderr, "Confira a saida, bloco (potencia de 2 de 4 ate o lado) e bits (1 a 8).\n");
+    return !ok;
 }

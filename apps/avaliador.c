@@ -8,102 +8,60 @@
 
 #include "btc.h"
 #include <math.h>
+#include <string.h>
 
-int main(int argc , char* argv[]) {
-    if(argc != 4){
-        printf("faltam arquivos\n");
-        return 1;
-    }
-    ImagemPGM *original = ler_pgm(argv[1]);
-    if(original == NULL){
-        printf("nao abri a imagem original\n");
-        return 1;
-    }
-    
-    ImagemPGM *reconstruida = ler_pgm(argv[2]);
-    if(reconstruida == NULL){
-        printf("nao abri a imagem reconstruida\n");
-        liberar_pgm(original);
-        return 1;
-    }
-
-    if(original->largura != reconstruida->largura){
-        printf("imagens de tamanhos diferentes\n");
-        liberar_pgm(original);
-        liberar_pgm(reconstruida);
-        return 1;
-    }
-    //validação de dados apenas, pai
-    int total = original->largura * original->altura;
-    double soma = 0;
-    for(int i = 0 ; i < total ; i++){
-        int diferenca = original->dados[i] - reconstruida->dados[i];
-        soma += diferenca * diferenca;
-
-    }
-
-    //mse , tira as diferenças de cada pixel da imgem e soma seus quadrados e divide pelo total
-
-    double mse = soma / total;
-    printf("MSE: %.2f\n", mse);
-
-    double psnr = INFINITY;
-    if(mse > 0){
-        psnr = 10 * log10(255.0 * 255.0 / mse);
-    }
-//pnsr compara o maior tom de cinza com o mse. quanto menor o erro maior os decibeis
-    printf("PSNR: %.2f dB\n", psnr);
-
-    FILE *arquivo = fopen(argv[3], "rb");
-    if(arquivo == NULL){
-        printf("não abri o bitstream\n");
-        liberar_pgm(original);
-        liberar_pgm(reconstruida);
-        return 1;
-    }
-    fseek(arquivo, 0 , SEEK_END);
-    long bytes = ftell(arquivo);
-    fclose(arquivo);
-
-    double bpp = 8.0 * bytes / total;
-    printf("bytes: %ld, bpp: %.4f\n", bytes, bpp);
-
-    Bitstream *bs = abrir_bitstream_leitura(argv[3]);
+static int avaliar(const ImagemPGM *a, const ImagemPGM *b, const char *nome, const char *bin) {
+    if (!a || !b || a->largura != b->largura || a->altura != b->altura) return 0;
+    Bitstream *bs = abrir_bitstream_leitura(bin);
+    if (!bs) return 0;
     Parametros p;
-    if (bs == NULL || !ler_cabecalho(bs, &p)) {
-        printf("cabecalho invalido\n");
-        fechar_bitstream_leitura(bs);
-        liberar_pgm(original);
-        liberar_pgm(reconstruida);
-        return 1;
-    }
+    long bytes = -1;
+    if (ler_cabecalho(bs, &p) && p.lado == a->largura && !fseek(bs->arquivo, 0, SEEK_END))
+        bytes = ftell(bs->arquivo);
     fechar_bitstream_leitura(bs);
-    printf("bloco: %d, bits: %d\n", p.bloco, p.bits);
+    if (bytes < 0) return 0;
+    ImagemPGM *dec = descomprimir_ambtc(bin);
+    if (!dec) return 0;
+    int igual = !memcmp(dec->dados, b->dados, (size_t)p.lado * p.lado);
+    liberar_pgm(dec);
+    if (!igual) return 0;
+    int total = p.lado * p.lado;
+    double erro = 0;
+    for (int i = 0; i < total; i++) {
+        double d = a->dados[i] - b->dados[i];
+        erro += d * d;
+    }
+    double mse = erro / total;
+    double psnr = mse ? 10 * log10(65025 / mse) : INFINITY;
+    double bpp = 8.0 * bytes / total;
+    for (const char *s = nome; *s; s++)
+        if (*s == '/' || *s == '\\') nome = s + 1;
+    if (strpbrk(nome, ",\r\n")) return 0;
+    FILE *csv = fopen("resultados.csv", "ab+");
+    if (!csv) return 0;
+    if (fseek(csv, 0, SEEK_END) || ftell(csv) < 0) {
+        fclose(csv);
+        return 0;
+    }
+    if (!ftell(csv)) fprintf(csv, "imagem,largura,altura,bytes,bpp,mse,psnr,parametros\n");
+    fprintf(csv, "%s,%d,%d,%ld,%.10f,%.8f,%.8f,bloco=%d;bits=%d\n",
+            nome, p.lado, p.lado, bytes, bpp, mse, psnr, p.bloco, p.bits);
+    int ok = !ferror(csv);
+    if (fclose(csv) || !ok) return 0;
+    printf("MSE: %.4f | PSNR: %.2f dB | bpp: %.10f\n", mse, psnr, bpp);
+    return 1;
+}
 
-    //bpp quantos bits o arquivo gasta em media pra cada pixel.
-
-    FILE *csv = fopen("resultados.csv", "a");
-    if (csv == NULL) {
-        printf("nao abri o csv\n");
-        liberar_pgm(original);
-        liberar_pgm(reconstruida);
+int main(int argc, char **argv) {
+    if (argc != 4) {
+        fprintf(stderr, "Uso: %s original.pgm reconstruida.pgm saida.bin\n", argv[0]);
         return 1;
     }
-    fseek(csv, 0, SEEK_END);
-    if (ftell(csv) == 0) {
-        fprintf(csv, "imagem,largura,altura,bytes,bpp,mse,psnr,parametros\n");
-    }
-    fprintf(csv, "%s,%d,%d,%ld,%.4f,%.2f,%.2f,bloco=%d;bits=%d\n",
-            argv[1], original->largura, original->altura, bytes,
-            bpp, mse, psnr, p.bloco, p.bits);
-    fclose(csv);
-    printf("linha gravada\n");
-
-    //csv
-
-    liberar_pgm(original);
-    liberar_pgm(reconstruida);
-
-
-    return 0;
+    ImagemPGM *a = ler_pgm(argv[1]);
+    ImagemPGM *b = ler_pgm(argv[2]);
+    int ok = avaliar(a, b, argv[1], argv[3]);
+    liberar_pgm(a);
+    liberar_pgm(b);
+    if (!ok) fprintf(stderr, "Confira entradas, dimensoes, nome sem virgulas correspondencia do binario e escrita do CSV.\n");
+    return !ok;
 }

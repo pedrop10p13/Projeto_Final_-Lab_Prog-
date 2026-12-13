@@ -44,8 +44,11 @@ static int avaliar(const ImagemPGM *a, const ImagemPGM *b, const char *nome, con
         return 0;
     }
     if (!ftell(csv)) fprintf(csv, "imagem,largura,altura,bytes,bpp,mse,psnr,parametros\n");
-    fprintf(csv, "%s,%d,%d,%ld,%.10f,%.8f,%.8f,bloco=%d;bits=%d\n",
-            nome, p.lado, p.lado, bytes, bpp, mse, psnr, p.bloco, p.bits);
+    char modo[32];
+    if (p.bits == ADAPTATIVO) strcpy(modo, "modo=auto");
+    else snprintf(modo, sizeof modo, "bits=%d", p.bits);
+    fprintf(csv, "%s,%d,%d,%ld,%.10f,%.8f,%.8f,bloco=%d;%s\n",
+            nome, p.lado, p.lado, bytes, bpp, mse, psnr, p.bloco, modo);
     int ok = !ferror(csv);
     if (fclose(csv) || !ok) return 0;
     printf("MSE: %.4f | PSNR: %.2f dB | bpp: %.10f\n", mse, psnr, bpp);

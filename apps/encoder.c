@@ -18,11 +18,12 @@ static int parametro(const char *s) {
 
 int main(int argc, char **argv) {
     if (argc < 3 || argc > 5 || !strcmp(argv[1], argv[2])) {
-        fprintf(stderr, "Uso: %s entrada.pgm saida.bin [bloco] [bits]\n", argv[0]);
+        fprintf(stderr, "Uso: %s entrada.pgm saida.bin [bloco] [bits|auto]\n", argv[0]);
         return 1;
     }
     int bloco = argc > 3 ? parametro(argv[3]) : 4;
     int bits = argc > 4 ? parametro(argv[4]) : 8;
+    if (argc == 5 && !strcmp(argv[4], "auto")) bits = ADAPTATIVO;
     ImagemPGM *img = ler_pgm(argv[1]);
     if (!img) {
         fprintf(stderr, "Confira o arquivo P2/P5 quadrado, lado 128/256/512/1024 e maxval 1 a 255.\n");

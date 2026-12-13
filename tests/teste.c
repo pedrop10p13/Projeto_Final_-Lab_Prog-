@@ -74,8 +74,28 @@ int main(void) {
     fputs("XYZ", f);
     fclose(f);
     assert(!descomprimir_ambtc(bin));
+    img = ler_pgm("4.1.01.pgm");
+    assert(img && img->largura == 256);
+    const long erros[] = {1921643, 1704731};
+    for (int i = 0; i < 2; i++) {
+        assert(comprimir_ambtc(img, bin, 4, 8 - i));
+        f = fopen(bin, "rb");
+        assert(f && !fseek(f, 0, SEEK_END));
+        assert(ftell(f) == (i ? 15363 : 16387));
+        fclose(f);
+        ImagemPGM *rec = descomprimir_ambtc(bin);
+        assert(rec);
+        long erro = 0;
+        for (int j = 0; j < 65536; j++) {
+            int d = img->dados[j] - rec->dados[j];
+            erro += d * d;
+        }
+        assert(erro == erros[i]);
+        liberar_pgm(rec);
+    }
+    liberar_pgm(img);
     remove(bin);
     remove(pgm);
-    puts("Testes da biblioteca e do decoder OK");
+    puts("Testes AMBTC OK");
     return 0;
 }

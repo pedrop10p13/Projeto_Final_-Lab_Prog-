@@ -30,6 +30,15 @@ static int reconstruir_bloco(Bitstream *bs, ImagemPGM *img, Parametros p, int x,
     unsigned char alto = ler_tom(bs, p.bits);
     unsigned char baixo = ler_tom(bs, p.bits);
     if (bs->erro || alto < baixo) return 0;
+    if (p.bloco == 4) {
+        unsigned mapa = ler_bits(bs, 16);
+        if (bs->erro) return 0;
+        for (int i = 0; i < 16; i++) {
+            int indice = (y + i / 4) * p.lado + x + i % 4;
+            img->dados[indice] = (mapa & (1u << (15 - i))) ? alto : baixo;
+        }
+        return 1;
+    }
     for (int dy = 0; dy < p.bloco; dy++) {
         int inicio = (y + dy) * p.lado + x;
         for (int dx = 0; dx < p.bloco; dx++) {

@@ -1,36 +1,39 @@
-# AMBTC • IFCE Maracanaú
+# AMBTC • IFCE Maracanaú • 2026.2
 
-Laboratório de Programação • Avaliação 04 • 2026.2
+## Compilar e reproduzir
 
-O decoder e a biblioteca estão implementados. Falta validar a compilação e executar os testes. Encoder e avaliador são pontos de entrada provisórios que retornam erro até a implementação. O decoder independe deles.
-
-## Compilar com GCC, ar e GNU Make
+Use GCC, ar e GNU Make na raiz. No Windows, substitua make por mingw32-make se necessário. Use nomes distintos para a entrada, o binário e a reconstrução.
 
     make
     make test
+    ./encoder 4.1.01.pgm saida.bin 4 7
     ./decoder saida.bin reconstruida.pgm
+    ./avaliador 4.1.01.pgm reconstruida.pgm saida.bin
 
-No PowerShell use .\decoder.exe e, se necessário, mingw32-make. O teste gera os arquivos reservados teste_local.bin e teste_local.pgm na raiz e os remove ao concluir. Não use NDEBUG. Os testes usam bytes conhecidos da figura 3, blocos até 128×128, tons de 7 bits, P2 com comentários, P5 e entradas inválidas.
+Use 4 8 para a referência (padrão). O teste usa teste_local.bin e teste_local.pgm, nomes reservados. Não use NDEBUG. Os testes cobrem a figura 3, P2 e P5, blocos grandes, falhas de leitura e erro total esperado da amostra em ambos os modos.
 
-Sem Make, na raiz do projeto:
+O avaliador compara a reconstrução com o binário, mede o arquivo inteiro e acrescenta uma linha a resultados.csv. Arquive o CSV antes de mudar de rodada. MSE zero produz PSNR infinito. A entrada aceita P2/P5 quadrado com lado 128, 256, 512 ou 1024 e maxval de 1 a 255. A escala é de amostras brutas e o decoder grava maxval 255.
 
-    gcc -std=c11 -Wall -Wextra -Iinclude -c src/pgm.c src/bitstream.c src/btc.c apps/decoder.c tests/teste.c
-    gcc decoder.o pgm.o bitstream.o btc.o -o decoder
-    gcc teste.o pgm.o bitstream.o btc.o -o teste
-    .\teste.exe
+## Categoria A
 
-## Onde trabalhar
+A referência separa os grupos pela média do bloco. Para 4×4 com 7 bits, o encoder ordena os índices dos pixels, testa um grupo único e os 15 cortes possíveis. Cada grupo de n pixels com soma S usa o código inteiro S dividido por 2n, descartando a fração. O decoder reconstrói o ímpar 2 × código + 1 mais próximo da média, escolhendo o maior em empates. A soma dos quadrados dos pixels é constante. Assim, para comparar cortes, basta somar t × (n × t − 2 × S) de cada grupo, onde t é o tom reconstruído. O mapa mantém a posição original dos pixels.
 
-- Cláudio e Pedro mantêm apps/decoder.c, src/btc.c, src/pgm.c, src/bitstream.c, include/ e tests/teste.c.
-- Davi e Miguel podem dividir os próximos dois itens. Para compilar os três programas use make equipe.
-- Encoder: substituir o main de apps/encoder.c e implementar comprimir_ambtc em src/comprimir.c conforme include/btc.h. Receber entrada.pgm saida.bin [bloco] [bits]. Usar ler_pgm, validar argumentos e liberar_pgm. Retornar 1 na função em sucesso e 0 em erro. No main, retornar 0 em sucesso.
-- Avaliador: substituir o main de apps/avaliador.c. Receber original.pgm reconstruida.pgm saida.bin. Comparar dimensões, calcular MSE, PSNR e bpp incluindo cabeçalho. Usar ler_cabecalho para recuperar parâmetros e acrescentar ao resultados.csv uma linha por imagem, sem vírgulas nos campos e com ponto decimal.
+São 30 bits por bloco. Com 3 bytes de cabeçalho, bpp = 1,875 + 24/lado². O pior caso é 1,87646484375 bpp. O formato não atende à categoria B porque o mapa já consome 1 bpp por si só.
 
-    imagem,largura,altura,bytes,bpp,mse,psnr,parametros
+### Evolução na amostra 4.1.01.pgm
 
-## Contrato do encoder
+Simulação independente, pendente de confirmação pelos executáveis C. A imagem tem 256×256 pixels. A coluna de bytes inclui o cabeçalho.
 
-O AMBTC de referência usa 4×4 e 8 bits por tom. Para cada bloco, bit 1 significa pixel maior ou igual à média. Calcular a média arredondada de cada grupo, repetindo o tom no grupo vazio. Para precisão reduzida, gravar tom >> (8 - bits). Escrever o mapa um bit por vez com escrever_bits, sem alinhar blocos. Conferir o retorno de fechar_bitstream_escrita. O decoder usa maxval 255 e valores brutos de entrada. Para maxval menor a escala visual pode mudar.
+| Configuração | Bytes | bpp | PSNR (dB) |
+|---|---:|---:|---:|
+| Referência 4×4, 8 bits | 16387 | 2,000366 | 33,46 |
+| 4×4, 7 bits e corte otimizado | 15363 | 1,875366 | 33,98 |
+
+### Evolução oficial
+
+| Commit | Melhoria | bpp máximo | PSNR médio |
+|---|---|---:|---:|
+| Pendente | 4×4, 7 bits e corte otimizado | — | — |
 
 ## Como explicar o decoder
 
@@ -40,16 +43,6 @@ O AMBTC de referência usa 4×4 e 8 bits por tom. Para cada bloco, bit 1 signifi
 4. Na figura 3, a média 98,75 separa sete pixels altos e nove baixos. Os tons são 194 e 25. O mapa C7 11 começa com 1100, portanto a primeira linha é 194, 194, 25, 25. Os bytes do primeiro bloco são C2 19 C7 11.
 5. Um fim inesperado de arquivo marca erro no fluxo, pois um bit zero também pode ser um dado válido. Em falha, libere a imagem e feche o fluxo. O formato não tem checksum e algumas alterações de conteúdo podem passar despercebidas.
 
-## Evolução e competição
-
-| Versão | Mudança | bpp máximo oficial | PSNR médio oficial |
-|---|---|---|---|
-| Referência | 4×4, 8 bits por tom | pendente | pendente |
-| A | 4×4, 7 bits por tom | pendente | pendente |
-| Experimento | 4×4, 6 bits por tom | pendente | pendente |
-
-O tamanho previsto em bytes é 3 + teto(blocos × (bloco² + 2 × bits) / 8). Para 128×128, a referência ocupa 4099 bytes, ou 2,00146484375 bpp. Com 7 bits, são 3843 bytes ou 1,87646484375 bpp. São cálculos teóricos. A categoria B exige até 1 bpp e o mapa sozinho já consome 1 bpp. Uma próxima experiência seria usar um bit de modo e omitir o mapa em blocos quase uniformes, medindo a taxa total em cada imagem.
-
 Antes da entrega, preencher identificação e versão do compilador nos fontes. Executar as imagens oficiais, registrar uma linha por imagem no CSV, preservar binários e reconstruções e atualizar a tabela, o commit e a planilha com bpp máximo, PSNR médio, hash e uso de IA. Prazo da competição em 13/12/2026 às 23h59.
 
 ## Declaração de uso de IA
@@ -57,3 +50,5 @@ Antes da entrega, preencher identificação e versão do compilador nos fontes. 
 ChatGPT (Codex, GPT-6) auxiliou na organização do projeto, revisão dos trechos enviados por Pedro, geração das interfaces, biblioteca, decoder, testes, arquivos de compilação, documentação e pontos de entrada provisórios. A equipe ainda precisa registrar a verificação, adaptações e demais ferramentas utilizadas.
 
 Exemplos de pedidos: “Organize tudo para que eu clone o repositorio do projeto” e “organize esse repositorio com as nossas implementações”.
+
+A revisão com ChatGPT (Codex) incluiu apps/encoder.c, apps/avaliador.c, src/comprimir.c, src/btc.c, src/pgm.c, tests/teste.c, README e Makefile. Pedido adicional “faça uma revisão completa do codigo (da minnha parte e dos meus amigos) elimine elementos desnecessarios e otimize”. A simulação independente forneceu valores esperados para os testes. A equipe deve registrar as verificações efetivamente executadas antes da entrega.

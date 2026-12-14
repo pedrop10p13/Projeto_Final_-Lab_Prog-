@@ -110,9 +110,3 @@ Usamos o ChatGPT (Codex, GPT-6) principalmente para otimizar o compressor e faze
 A ferramenta também ajudou a escrever e revisar partes do codificador e do decodificador em `src/comprimir.c` e `src/btc.c`, das rotinas de PGM e bitstream, dos cabeçalhos em `include/` e dos três programas em `apps/`. Tivemos apoio na criação dos testes, no Makefile e na revisão deste README.
 
 Para conferir as sugestões, compilamos o projeto com GCC, rodamos os testes de `tests/teste.c` e comparamos os resultados nas 39 imagens. Por exemplo, testamos um filtro para suavizar as bordas dos blocos e decidimos deixá-lo de fora porque o PSNR médio caiu. Na revisão final, trocamos expressões ternárias por condicionais mais fáceis de acompanhar e evitamos cálculos repetidos em blocos uniformes. Conferimos que os binários, as reconstruções e o CSV continuaram idênticos aos da versão anterior.
-
-Alguns trechos dos pedidos que fizemos à ferramenta:
-
-- “Organize tudo para que eu clone o repositorio do projeto e o organize perfeitamente.”
-- “Elimine elementos desnecessarios e otimize.”
-- “Não faça grandes mudanças por favor, principalmente nos codigos que competem aos outros, apenas otimize.”

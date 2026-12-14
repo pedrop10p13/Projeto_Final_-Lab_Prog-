@@ -53,7 +53,11 @@ static Amostras ordenar(const ImagemPGM *img, int x, int y) {
 }
 
 static int tom(int soma, int n, int bits) {
-    return bits == 7 ? 2 * (soma / (2 * n)) + 1 : (soma + n / 2) / n;
+    if (bits == 7) {
+        int codigo = soma / (2 * n);
+        return 2 * codigo + 1;
+    }
+    return (soma + n / 2) / n;
 }
 
 static Dupla dupla(const Amostras *s, int bits) {
@@ -154,6 +158,16 @@ static int adaptativo(Bitstream *bs, const ImagemPGM *img) {
     for (int i = 0; i < n; i++) {
         Amostras s = ordenar(img, (4*i) % lado, (4*i / lado) * 4);
         Bloco *b = &blocos[i];
+        int menor = s.soma[1];
+        int maior = s.soma[16] - s.soma[15];
+        if (menor == maior) {
+            b->modo = UNICO;
+            b->unico = menor;
+            saldo += 21;
+            continue;
+        }
+        int custo_preciso = 4;
+        int custo_triplo = 22;
         b->normal = dupla(&s, 7);
         b->precisa = dupla(&s, 8);
         b->unico = tom(s.soma[16], 16, 8);
@@ -163,12 +177,14 @@ static int adaptativo(Bitstream *bs, const ImagemPGM *img) {
             b->modo = UNICO;
             saldo += 21;
             erro = unico;
+            custo_preciso = 25;
+            custo_triplo = 43;
         }
         if (erro > b->precisa.erro)
-            op[qtd++] = (Opcao){i, PRECISO, erro - b->precisa.erro, b->modo == UNICO ? 25 : 4};
+            op[qtd++] = (Opcao){i, PRECISO, erro - b->precisa.erro, custo_preciso};
         tripla(&s, b);
         if (erro > b->erro3)
-            op[qtd++] = (Opcao){i, TRIPLO, erro - b->erro3, b->modo == UNICO ? 43 : 22};
+            op[qtd++] = (Opcao){i, TRIPLO, erro - b->erro3, custo_triplo};
     }
     qsort(op, qtd, sizeof *op, comparar);
     for (int i = 0; i < qtd; i++) {
@@ -217,7 +233,11 @@ static void codificar_bloco(Bitstream *bs, const ImagemPGM *img, int x, int y,
     }
     int baixos = total - altos;
     int alto = (int)((soma_alta + altos / 2) / altos);
-    int baixo = baixos ? (int)((soma - soma_alta + baixos / 2) / baixos) : alto;
+    int baixo = alto;
+    if (baixos > 0) {
+        long soma_baixa = soma - soma_alta;
+        baixo = (int)((soma_baixa + baixos / 2) / baixos);
+    }
     escrever_bits(bs, alto >> (8 - bits), bits);
     escrever_bits(bs, baixo >> (8 - bits), bits);
     for (int j = 0; j < bloco; j++)

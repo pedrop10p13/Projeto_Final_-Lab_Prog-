@@ -13,7 +13,10 @@
 static int parametro(const char *s) {
     char *fim;
     long n = strtol(s, &fim, 10);
-    return *fim || n < 1 || n > 1024 ? 0 : (int)n;
+    if (*fim != '\0' || n < 1 || n > 1024) {
+        return 0;
+    }
+    return (int)n;
 }
 
 int main(int argc, char **argv) {
@@ -21,9 +24,18 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Uso: %s entrada.pgm saida.bin [bloco] [bits|auto]\n", argv[0]);
         return 1;
     }
-    int bloco = argc > 3 ? parametro(argv[3]) : 4;
-    int bits = argc > 4 ? parametro(argv[4]) : 8;
-    if (argc == 5 && !strcmp(argv[4], "auto")) bits = ADAPTATIVO;
+    int bloco = 4;
+    int bits = 8;
+    if (argc >= 4) {
+        bloco = parametro(argv[3]);
+    }
+    if (argc == 5) {
+        if (strcmp(argv[4], "auto") == 0) {
+            bits = ADAPTATIVO;
+        } else {
+            bits = parametro(argv[4]);
+        }
+    }
     ImagemPGM *img = ler_pgm(argv[1]);
     if (!img) {
         fprintf(stderr, "Confira o arquivo P2/P5 quadrado, lado 128/256/512/1024 e maxval 1 a 255.\n");

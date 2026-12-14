@@ -32,7 +32,12 @@ static int avaliar(const ImagemPGM *a, const ImagemPGM *b, const char *nome, con
         erro += d * d;
     }
     double mse = erro / total;
-    double psnr = mse ? 10 * log10(65025 / mse) : INFINITY;
+    double psnr;
+    if (mse == 0.0) {
+        psnr = INFINITY;
+    } else {
+        psnr = 10.0 * log10(255.0 * 255.0 / mse);
+    }
     double bpp = 8.0 * bytes / total;
     for (const char *s = nome; *s; s++)
         if (*s == '/' || *s == '\\') nome = s + 1;
@@ -65,6 +70,6 @@ int main(int argc, char **argv) {
     int ok = avaliar(a, b, argv[1], argv[3]);
     liberar_pgm(a);
     liberar_pgm(b);
-    if (!ok) fprintf(stderr, "Confira entradas, dimensoes, nome sem virgulas correspondencia do binario e escrita do CSV.\n");
+    if (!ok) fprintf(stderr, "Confira entradas, dimensoes, nome sem virgulas, correspondencia do binario e escrita do CSV.\n");
     return !ok;
 }

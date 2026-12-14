@@ -1,10 +1,10 @@
-/*********************************************************/
-/* Alunos: Claudio, Pedro, Davi e Miguel (completar)      */
-/* Matriculas: preencher                                 */
-/* Avaliacao 04: Trabalho Final                          */
-/* 04.505.23 - 2026.2 - Prof. Daniel Ferreira             */
-/* Compilador: preencher nome e versao                   */
-/*********************************************************/
+/****************************************************************************************************************************/
+/* Alunos: Claudio Igor Garcês Cariolano, Pedro Vinicius da Silva Gonçalves, Davi Guilherme Alencar e Miguel Silveira Sales */
+/* Matriculas: 20261045050060, 20261045050590, 20261045050086, 20261045050256                                               */
+/* Avaliacao 04: Trabalho Final                                                                                             */
+/* 04.505.23 - 2026.2 - Prof. Daniel Ferreira                                                                               */
+/* Compilador: gcc 13.2.0                                                                                                   */
+/****************************************************************************************************************************/
 
 #include "btc.h"
 #include <assert.h>
@@ -46,8 +46,13 @@ int main(void) {
         assert(fechar_bitstream_escrita(bs));
         img = descomprimir_ambtc(bin);
         assert(img);
-        for (int i = 0; i < 16384; i++)
-            assert(img->dados[i] == ((i / 128 + i % 128) % 3 ? 35 : 11));
+        for (int i = 0; i < 16384; i++) {
+            int esperado_pixel = 35;
+            if ((i / 128 + i % 128) % 3 == 0) {
+                esperado_pixel = 11;
+            }
+            assert(img->dados[i] == esperado_pixel);
+        }
         img->dados[0] = 10;
         assert(salvar_pgm(pgm, img));
         ImagemPGM *copia = ler_pgm(pgm);
@@ -76,12 +81,13 @@ int main(void) {
     assert(!descomprimir_ambtc(bin));
     img = ler_pgm("4.1.01.pgm");
     assert(img && img->largura == 256);
+    const long tamanhos[] = {16387, 15363};
     const long erros[] = {1921643, 1704731};
     for (int i = 0; i < 2; i++) {
         assert(comprimir_ambtc(img, bin, 4, 8 - i));
         f = fopen(bin, "rb");
         assert(f && !fseek(f, 0, SEEK_END));
-        assert(ftell(f) == (i ? 15363 : 16387));
+        assert(ftell(f) == tamanhos[i]);
         fclose(f);
         ImagemPGM *rec = descomprimir_ambtc(bin);
         assert(rec);

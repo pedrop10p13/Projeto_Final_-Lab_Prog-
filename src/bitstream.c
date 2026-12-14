@@ -34,7 +34,8 @@ void escrever_bits(Bitstream *bs, unsigned valor, int n) {
     if (bs->erro) return;
     for (int i = n - 1; i >= 0; i--) {
         bs->buffer = (unsigned char)((bs->buffer << 1) | ((valor >> i) & 1u));
-        if (++bs->bits_no_buffer == 8) {
+        bs->bits_no_buffer++;
+        if (bs->bits_no_buffer == 8) {
             if (fputc(bs->buffer, bs->arquivo) == EOF) bs->erro = 1;
             bs->bits_no_buffer = 0;
             bs->buffer = 0;
@@ -56,7 +57,9 @@ unsigned ler_bits(Bitstream *bs, int n) {
             bs->buffer = (unsigned char)c;
             bs->bits_no_buffer = 8;
         }
-        valor = (valor << 1) | ((bs->buffer >> --bs->bits_no_buffer) & 1u);
+        bs->bits_no_buffer--;
+        unsigned bit = (bs->buffer >> bs->bits_no_buffer) & 1u;
+        valor = (valor << 1) | bit;
     }
     return valor;
 }

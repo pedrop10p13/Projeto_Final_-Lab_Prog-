@@ -55,7 +55,12 @@ static int reconstruir_bloco(Bitstream *bs, ImagemPGM *img, Parametros p, int x,
         if (bs->erro) return 0;
         for (int i = 0; i < 16; i++) {
             int indice = (y + i / 4) * p.lado + x + i % 4;
-            img->dados[indice] = (mapa & (1u << (15 - i))) ? alto : baixo;
+            unsigned mascara = 1u << (15 - i);
+            if (mapa & mascara) {
+                img->dados[indice] = alto;
+            } else {
+                img->dados[indice] = baixo;
+            }
         }
         return 1;
     }
@@ -64,7 +69,11 @@ static int reconstruir_bloco(Bitstream *bs, ImagemPGM *img, Parametros p, int x,
         for (int dx = 0; dx < p.bloco; dx++) {
             unsigned bit = ler_bits(bs, 1);
             if (bs->erro) return 0;
-            img->dados[inicio + dx] = bit ? alto : baixo;
+            if (bit == 1) {
+                img->dados[inicio + dx] = alto;
+            } else {
+                img->dados[inicio + dx] = baixo;
+            }
         }
     }
     return 1;

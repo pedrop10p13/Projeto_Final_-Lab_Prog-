@@ -79,7 +79,12 @@ ImagemPGM *ler_pgm(const char *caminho) {
         goto fim;
     }
     for (int i = 0; i < largura * altura; i++) {
-        int pixel = tipo == '5' ? fgetc(f) : numero(f);
+        int pixel;
+        if (tipo == '5') {
+            pixel = fgetc(f);
+        } else {
+            pixel = numero(f);
+        }
         if (pixel < 0 || pixel > maxval) {
             liberar_pgm(img);
             img = NULL;

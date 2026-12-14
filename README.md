@@ -1,87 +1,118 @@
-# AMBTC • IFCE Maracanaú • 2026.2
+# Compressão de imagens PGM com AMBTC
 
-## Categoria A • modo adaptativo
+Trabalho final de Laboratório de Programação do IFCE, campus Maracanaú, semestre 2026.2.
 
-    make test
-    ./encoder 4.1.01.pgm auto.bin 4 auto
-    ./decoder auto.bin auto.pgm
-    ./avaliador 4.1.01.pgm auto.pgm auto.bin
+**Equipe:** Cláudio Igor Garcês Cariolano, Pedro Vinicius da Silva Gonçalves, Davi Guilherme Alencar e Miguel Silveira Sales.
 
-O avaliador acrescenta linhas ao CSV do diretório atual. Para comparar rodadas, use diretórios separados. O modo auto exige blocos de 4×4 e usa o valor 128 no terceiro byte do cabeçalho. Os modos 4 8 e 4 7 continuam disponíveis.
+Escolhemos a categoria A, em que cada imagem comprimida pode ocupar, no máximo, **2 bits por pixel (bpp)**. Com a imagem de exemplo do repositório, nossa primeira versão passou do limite por apenas três bytes. Eram justamente os três bytes do cabeçalho que o decodificador precisa para reconstruir a imagem.
 
-| Prefixo | Conteúdo | Bits com prefixo |
+Para resolver isso, começamos reduzindo a quantidade de bits por tom. Depois, percebemos que podíamos aproveitar melhor o espaço disponível se cada bloco usasse uma quantidade diferente de bits. Foi assim que chegamos ao modo `auto`.
+
+## Como executar
+
+Usamos C11, GCC, GNU Make e `ar`. Na raiz do projeto, compile os programas e rode os testes. No Windows com MinGW, os comandos são:
+
+```powershell
+mingw32-make
+mingw32-make test
+```
+
+Se tudo estiver certo, a última linha será `Testes AMBTC OK`. Para testar o modo adaptativo com a imagem que acompanha o projeto, execute:
+
+```powershell
+.\encoder.exe 4.1.01.pgm saida.bin 4 auto
+.\decoder.exe saida.bin reconstruida.pgm
+.\avaliador.exe 4.1.01.pgm reconstruida.pgm saida.bin
+```
+
+No Linux, use `make` e `make test`. Para executar os programas, use `./encoder`, `./decoder` e `./avaliador` com os mesmos argumentos.
+
+O codificador gera o arquivo `saida.bin`. O decodificador usa apenas esse arquivo para criar `reconstruida.pgm`. Por fim, o avaliador confere se a reconstrução corresponde ao binário, compara os pixels com os da imagem original e mede o tamanho do arquivo comprimido.
+
+Para a amostra do repositório, o resultado esperado é:
+
+```text
+MSE: 17.6048 | PSNR: 35.67 dB | bpp: 2.0000000000
+```
+
+Cada execução do avaliador acrescenta uma linha ao `resultados.csv` da pasta atual. Para comparar rodadas sem misturar os dados, guarde o CSV anterior ou execute cada rodada em uma pasta separada.
+
+### Como testar outras imagens
+
+Aceitamos imagens PGM em texto (P2) ou em binário (P5), quadradas, com lado de 128, 256, 512 ou 1024 pixels. O valor máximo declarado no cabeçalho deve estar entre 1 e 255. A saída é P5 com máximo 255. Se a entrada usar uma escala menor, os valores são processados sem reescalonamento, o que pode alterar a aparência da imagem.
+
+Os dois últimos argumentos do codificador indicam o lado do bloco e a quantidade de bits por tom. Se forem omitidos, o programa usa `4 8`. No modo fixo, o lado do bloco deve ser uma potência de dois entre 4 e o lado da imagem, e a precisão pode variar de 1 a 8 bits. O modo `auto` usa blocos de 4 × 4.
+
+## O que mudou entre as versões
+
+No AMBTC de referência, calculamos a média dos 16 pixels de cada bloco. Os pixels com intensidade maior ou igual à média formam o grupo claro e os demais formam o grupo escuro. Guardamos a média arredondada de cada grupo e um mapa de 16 bits que indica qual tom usar em cada posição.
+
+Com dois tons de 8 bits e o mapa, cada bloco ocupa 32 bits. Na versão de 7 bits, esse custo cai para 30. Também passamos a ordenar os pixels por intensidade e testar os 15 cortes possíveis entre os dois grupos, além da opção de um único grupo. Escolhemos a divisão com menor erro quadrático e preservamos as posições originais no mapa.
+
+Estas foram as medições com a mesma imagem `4.1.01.pgm` de 256 × 256 pixels. O tamanho inclui o cabeçalho.
+
+| Argumentos | Versão | Bytes | bpp | PSNR |
+|---|---|---:|---:|---:|
+| `4 8` | AMBTC de referência | 16.387 | 2,000366 | 33,46 dB |
+| `4 7` | Escolha do corte com menor erro | 15.363 | 1,875366 | 33,98 dB |
+| `4 auto` | Distribuição de bits entre os blocos | 16.384 | 2,000000 | 35,67 dB |
+
+O modo de 7 bits gerou o menor arquivo. O adaptativo aproveitou os 1.021 bytes que ainda cabiam no limite da categoria e ganhou 1,69 dB em relação a ele.
+
+### Como o modo adaptativo distribui os bits
+
+Em uma região de cor uniforme, basta guardar um tom de cinza. Já em uma região com muitos detalhes, um terceiro tom pode reduzir bastante o erro. O codificador compara as opções abaixo e grava um prefixo para o decodificador saber como ler cada bloco.
+
+| Prefixo | Representação | Custo com o prefixo |
 |---|---|---:|
-| 0 | Dois tons de 7 bits e mapa binário | 31 |
-| 10 | Um tom de 8 bits | 10 |
-| 110 | Dois tons de 8 bits e mapa binário | 35 |
-| 111 | Três tons de 8 bits e mapa ternário | 53 |
+| `0` | Dois tons de 7 bits e mapa binário | 31 bits |
+| `10` | Um tom de 8 bits, sem mapa | 10 bits |
+| `110` | Dois tons de 8 bits e mapa binário | 35 bits |
+| `111` | Três tons de 8 bits e mapa ternário | 53 bits |
 
-O encoder ordena os pixels e testa todos os cortes contíguos em dois ou três grupos. Para três tons, grava as médias em ordem crescente. Cada pixel é um dígito de base 3. Os 16 dígitos formam um número menor que 3 elevado a 16 (43.046.721), que cabe em 26 bits. O decoder recupera os índices do último para o primeiro por resto e divisão por 3.
+Para uma imagem com N blocos, podemos gastar até 32N bits. Se cada bloco começar com 31 bits, sobram N bits, dos quais reservamos 24 para o cabeçalho. Sempre que um único tom representa o bloco sem aumentar o erro, economizamos mais 21 bits. Quando todos os pixels são iguais, pulamos a busca pelos cortes.
 
-Com N blocos, o teto é 32N bits. O plano inicial de 31N bits deixa N − 24 bits após o cabeçalho. Um bloco de tom único que não piora o erro economiza mais 21 bits. O encoder ordena as alternativas pela redução do erro quadrático por bit adicional e só aceita as que cabem no saldo. Essa escolha gulosa não garante o ótimo global. O limite é múltiplo de 8, então completar o último byte com zeros não ultrapassa o teto.
+Com o saldo disponível, damos prioridade às mudanças que mais reduzem o erro por bit adicional. Essa estratégia é gulosa. Ela respeita o limite de tamanho, mas não garante a melhor combinação possível para a imagem inteira.
 
-### Experimento USC-SIPI Miscellaneous
+No bloco de três tons, cada posição recebe o índice 0, 1 ou 2. Juntamos os 16 índices em um número de base 3. Como existem 3¹⁶ combinações, o mapa cabe em 26 bits. O decodificador recupera os índices de trás para frente com divisões inteiras e restos por 3.
 
-39 imagens convertidas para PGM com cinza arredondado de 0,299R + 0,587G + 0,114B. A versão do repositório de 4.1.01.pgm tem pixels diferentes. Não misture as bases.
+## Organização do código
 
-| Modo | bpp máximo nas 39 | PSNR médio nas mesmas 38 imagens finitas |
+Separamos os três programas para que a reconstrução possa ser feita sem acesso à imagem original. As rotinas compartilhadas ficam na biblioteca estática `libambtc.a`, gerada pelo Makefile. Assim, o avaliador consegue conferir a reconstrução usando a mesma função do decodificador.
+
+| Arquivos | Responsabilidade |
+|---|---|
+| `apps/encoder.c`, `apps/decoder.c` e `apps/avaliador.c` | Receber os argumentos e executar cada etapa. |
+| `include/pgm.h` e `src/pgm.c` | Ler, alocar, salvar e liberar as imagens. |
+| `include/bitstream.h` e `src/bitstream.c` | Empacotar e recuperar os bits do arquivo binário. |
+| `include/btc.h`, `src/comprimir.c` e `src/btc.c` | Definir a interface, escolher a representação dos blocos e reconstruir os pixels. |
+| `tests/teste.c` | Verificar os formatos PGM, a reconstrução de blocos conhecidos, os arquivos inválidos e os resultados da amostra. |
+
+O cabeçalho do BIN guarda os expoentes do lado da imagem e do bloco, seguidos da precisão ou do código 128 para o modo adaptativo. Por exemplo, `08 02 80` em hexadecimal identifica uma imagem de 256 × 256 pixels, blocos de 4 × 4 e modo `auto`.
+
+## Testes com outras imagens
+
+Também comparamos os dois modos otimizados nas 39 imagens disponíveis na coleção [Miscellaneous da USC-SIPI](https://sipi.usc.edu/database/database.php?volume=misc). Para as imagens coloridas, usamos a conversão para cinza com arredondamento de `0,299R + 0,587G + 0,114B`.
+
+| Modo | Maior bpp nas 39 imagens | PSNR médio nas mesmas 38 imagens com resultado finito |
 |---|---:|---:|
-| 4 7 | 1,8753662109 | 33,49 dB |
-| 4 auto | 2,0000000000 | 35,94 dB |
+| `4 7` | 1,875366 | 33,49 dB |
+| `4 auto` | 2,000000 | 35,94 dB |
 
-O modo auto melhorou as 39 imagens. O CSV integral mantém ruler.512.pgm com MSE zero e PSNR infinito. A média das 38 exclui esse arquivo dos dois modos apenas para análise. Confirmar com o professor o critério para a planilha oficial.
+O modo adaptativo melhorou o PSNR nas 39 imagens. Em `ruler.512.pgm`, todos os pixels foram reconstruídos sem erro. Isso dá MSE zero e PSNR infinito. Mantivemos o resultado no CSV e retiramos essa imagem dos dois grupos apenas para calcular as médias da tabela.
 
-## Compilar e reproduzir
-
-Use GCC, ar e GNU Make na raiz. No Windows, substitua make por mingw32-make se necessário. Use nomes distintos para a entrada, o binário e a reconstrução.
-
-    make
-    make test
-    ./encoder 4.1.01.pgm saida.bin 4 7
-    ./decoder saida.bin reconstruida.pgm
-    ./avaliador 4.1.01.pgm reconstruida.pgm saida.bin
-
-Use 4 8 para a referência (padrão). O teste usa teste_local.bin e teste_local.pgm, nomes reservados. Não use NDEBUG. Os testes cobrem a figura 3, P2 e P5, blocos grandes, falhas de leitura e erro total esperado da amostra em ambos os modos.
-
-O avaliador compara a reconstrução com o binário, mede o arquivo inteiro e acrescenta uma linha a resultados.csv. Arquive o CSV antes de mudar de rodada. MSE zero produz PSNR infinito. A entrada aceita P2/P5 quadrado com lado 128, 256, 512 ou 1024 e maxval de 1 a 255. A escala é de amostras brutas e o decoder grava maxval 255.
-
-## Categoria A
-
-A referência separa os grupos pela média do bloco. Para 4×4 com 7 bits, o encoder ordena os índices dos pixels, testa um grupo único e os 15 cortes possíveis. Cada grupo de n pixels com soma S usa o código inteiro S dividido por 2n, descartando a fração. O decoder reconstrói o ímpar 2 × código + 1 mais próximo da média, escolhendo o maior em empates. A soma dos quadrados dos pixels é constante. Assim, para comparar cortes, basta somar t × (n × t − 2 × S) de cada grupo, onde t é o tom reconstruído. O mapa mantém a posição original dos pixels.
-
-São 30 bits por bloco. Com 3 bytes de cabeçalho, bpp = 1,875 + 24/lado². O pior caso é 1,87646484375 bpp. O formato não atende à categoria B porque o mapa já consome 1 bpp por si só.
-
-### Evolução na amostra 4.1.01.pgm
-
-Simulação independente, pendente de confirmação pelos executáveis C. A imagem tem 256×256 pixels. A coluna de bytes inclui o cabeçalho.
-
-| Configuração | Bytes | bpp | PSNR (dB) |
-|---|---:|---:|---:|
-| Referência 4×4, 8 bits | 16387 | 2,000366 | 33,46 |
-| 4×4, 7 bits e corte otimizado | 15363 | 1,875366 | 33,98 |
-
-### Evolução oficial
-
-| Commit | Melhoria | bpp máximo | PSNR médio |
-|---|---|---:|---:|
-| Pendente | 4×4, 7 bits e corte otimizado | — | — |
-
-## Como explicar o decoder em modo fixo
-
-1. O arquivo começa com três bytes sem sinal. São expoente do lado, expoente do bloco e bits por tom. Por exemplo, 07 02 08 em hexadecimal indica 128×128, bloco 4×4 e 8 bits. Antes dos deslocamentos, valide expoentes de imagem 7 a 10, bloco de 2 até o expoente do lado e precisão de 1 a 8.
-2. Percorra blocos por linhas. Leia tom alto e baixo nessa ordem, seguidos de um bit por pixel, começando pelo mais significativo. Não há alinhamento entre blocos. Somente o último byte recebe zeros à direita.
-3. Para cada pixel no bloco, escreva o tom alto se o bit for 1 e o baixo se for 0. O índice linear é (y + dy) × lado + x + dx. Um mapa de 8×8 tem 64 bits. Consumir um por vez elimina a dependência da largura de unsigned int.
-4. Na figura 3, a média 98,75 separa sete pixels altos e nove baixos. Os tons são 194 e 25. O mapa C7 11 começa com 1100, portanto a primeira linha é 194, 194, 25, 25. Os bytes do primeiro bloco são C2 19 C7 11.
-5. Um fim inesperado de arquivo marca erro no fluxo, pois um bit zero também pode ser um dado válido. Em falha, libere a imagem e feche o fluxo. O formato não tem checksum e algumas alterações de conteúdo podem passar despercebidas.
-
-Antes da entrega, preencher identificação e versão do compilador nos fontes. Executar as imagens oficiais, registrar uma linha por imagem no CSV, preservar binários e reconstruções e atualizar a tabela, o commit e a planilha com bpp máximo, PSNR médio, hash e uso de IA. Prazo da competição em 13/12/2026 às 23h59.
+Esses dados são experimentais. A conversão da USC-SIPI gerou pixels diferentes dos que estão no arquivo `4.1.01.pgm` do repositório, apesar do nome igual. Para reproduzir os testes automatizados, mantenha a amostra que acompanha o projeto.
 
 ## Declaração de uso de IA
 
-ChatGPT (Codex, GPT-6) auxiliou na organização do projeto, revisão dos trechos enviados por Pedro, geração das interfaces, biblioteca, decoder, testes, arquivos de compilação, documentação e pontos de entrada provisórios. A equipe ainda precisa registrar a verificação, adaptações e demais ferramentas utilizadas.
+Usamos o ChatGPT (Codex, GPT-6) principalmente para otimizar o compressor e fazer melhorias pontuais no código. Partimos da implementação da equipe e usamos a ferramenta para discutir formas de reduzir o erro, testar a distribuição de bits entre os blocos e simplificar trechos que estavam difíceis de explicar.
 
-Exemplos de pedidos: “Organize tudo para que eu clone o repositorio do projeto” e “organize esse repositorio com as nossas implementações”.
+A ferramenta também ajudou a escrever e revisar partes do codificador e do decodificador em `src/comprimir.c` e `src/btc.c`, das rotinas de PGM e bitstream, dos cabeçalhos em `include/` e dos três programas em `apps/`. Tivemos apoio na criação dos testes, no Makefile e na revisão deste README.
 
-A revisão com ChatGPT (Codex) incluiu apps/encoder.c, apps/avaliador.c, src/comprimir.c, src/btc.c, src/pgm.c, tests/teste.c, README e Makefile. Pedido adicional “faça uma revisão completa do codigo (da minnha parte e dos meus amigos) elimine elementos desnecessarios e otimize”. A simulação independente forneceu valores esperados para os testes. A equipe deve registrar as verificações efetivamente executadas antes da entrega.
+Para conferir as sugestões, compilamos o projeto com GCC, rodamos os testes de `tests/teste.c` e comparamos os resultados nas 39 imagens. Por exemplo, testamos um filtro para suavizar as bordas dos blocos e decidimos deixá-lo de fora porque o PSNR médio caiu. Na revisão final, trocamos expressões ternárias por condicionais mais fáceis de acompanhar e evitamos cálculos repetidos em blocos uniformes. Conferimos que os binários, as reconstruções e o CSV continuaram idênticos aos da versão anterior.
 
-ChatGPT (Codex) também auxiliou na implementação e validação do modo adaptativo em src/comprimir.c, src/btc.c, include/btc.h, apps/encoder.c, apps/avaliador.c e tests/teste.c. A verificação assistida incluiu GCC 16.2, testes automatizados e comparação de pixels e bytes nas 39 imagens. A equipe deve registrar a própria revisão.
+Alguns trechos dos pedidos que fizemos à ferramenta:
+
+- “Organize tudo para que eu clone o repositorio do projeto e o organize perfeitamente.”
+- “Elimine elementos desnecessarios e otimize.”
+- “Não faça grandes mudanças por favor, principalmente nos codigos que competem aos outros, apenas otimize.”

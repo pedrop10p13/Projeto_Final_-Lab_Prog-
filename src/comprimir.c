@@ -9,6 +9,8 @@
 #include "btc.h"
 #include <stdlib.h>
 
+#define LIMIAR_UNICO 80
+
 static int expoente(int n) {
     int e = 0;
     while (n > 1) {
@@ -89,13 +91,13 @@ typedef struct {
 static void tripla(const Amostras *s, Bloco *b) {
     int melhor = 0, i1 = 0, i2 = 0;
     for (int i = 1; i < 15; i++) {
-        int baixo = tom(s->soma[i], i, 8);
+        int baixo = tom(s->soma[i], i, 7);
         int base = custo(s->soma[i], i, baixo);
         for (int j = i+1; j < 16; j++) {
             int meio = s->soma[j] - s->soma[i];
             int fim = s->soma[16] - s->soma[j];
-            int medio = tom(meio, j-i, 8);
-            int alto = tom(fim, 16-j, 8);
+            int medio = tom(meio, j-i, 7);
+            int alto = tom(fim, 16-j, 7);
             int erro = base + custo(meio, j-i, medio) + custo(fim, 16-j, alto);
             if (!i1 || erro < melhor) {
                 melhor = erro;
@@ -140,7 +142,7 @@ static void gravar(Bitstream *bs, const Bloco *b) {
             break;
         case TRIPLO:
             escrever_bits(bs, 7, 3);
-            for (int i = 0; i < 3; i++) escrever_bits(bs, b->tons[i], 8);
+            for (int i = 0; i < 3; i++) escrever_bits(bs, b->tons[i] >> 1, 7);
             escrever_bits(bs, b->mapa3, 26);
     }
 }
@@ -167,18 +169,18 @@ static int adaptativo(Bitstream *bs, const ImagemPGM *img) {
             continue;
         }
         int custo_preciso = 4;
-        int custo_triplo = 22;
+        int custo_triplo = 19;
         b->normal = dupla(&s, 7);
         b->precisa = dupla(&s, 8);
         b->unico = tom(s.soma[16], 16, 8);
         int erro = b->normal.erro;
         int unico = custo(s.soma[16], 16, b->unico);
-        if (unico <= erro) {
+        if (unico <= erro + LIMIAR_UNICO) {
             b->modo = UNICO;
             saldo += 21;
             erro = unico;
             custo_preciso = 25;
-            custo_triplo = 43;
+            custo_triplo = 40;
         }
         if (erro > b->precisa.erro)
             op[qtd++] = (Opcao){i, PRECISO, erro - b->precisa.erro, custo_preciso};
@@ -193,7 +195,7 @@ static int adaptativo(Bitstream *bs, const ImagemPGM *img) {
         int extra = op[i].bits;
         if (b->modo == PRECISO) {
             if (b->erro3 >= b->precisa.erro) continue;
-            extra = 18;
+            extra = 15;
         }
         if (extra <= saldo) {
             saldo -= extra;
@@ -205,7 +207,6 @@ static int adaptativo(Bitstream *bs, const ImagemPGM *img) {
     free(op);
     return !bs->erro;
 }
-
 
 static void codificar_bloco(Bitstream *bs, const ImagemPGM *img, int x, int y,
                             int bloco, int bits) {

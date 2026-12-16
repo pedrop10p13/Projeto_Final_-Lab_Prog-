@@ -9,8 +9,6 @@
 #include "btc.h"
 #include <stdlib.h>
 
-#define LIMIAR_UNICO 80
-
 static int expoente(int n) {
     int e = 0;
     while (n > 1) {
@@ -35,7 +33,12 @@ typedef struct {
 } Amostras;
 
 static Amostras ordenar(const ImagemPGM *img, int x, int y) {
-    Amostras s = {0};
+    Amostras s;
+    for (int i = 0; i < 17; i++) {
+        s.soma[i] = 0;
+        s.mapa[i] = 0;
+    }
+    for (int i = 0; i < 16; i++) s.ordem[i] = 0;
     int pixels[16];
     for (int i = 0; i < 16; i++) {
         pixels[i] = img->dados[(y + i / 4) * img->largura + x + i % 4];
@@ -84,7 +87,7 @@ static void escrever_dupla(Bitstream *bs, Dupla d, int bits) {
 
 typedef struct {
     Dupla normal, precisa;
-    int unico, tons[3], erro3, modo;
+    int unico, erro_u, tons[3], erro3, modo;
     unsigned mapa3;
 } Bloco;
 
@@ -115,15 +118,48 @@ static void tripla(const Amostras *s, Bloco *b) {
     for (int i = 0; i < 16; i++) b->mapa3 = 3 * b->mapa3 + indice[i];
 }
 
-enum { NORMAL, UNICO, PRECISO, TRIPLO };
+enum { UNICO, NORMAL, PRECISO, TRIPLO };
+
+static const int BITS_MODO[4] = { 10, 31, 35, 50 };
+
+static int erro_modo(const Bloco *b, int modo) {
+    if (modo == UNICO) return b->erro_u;
+    if (modo == NORMAL) return b->normal.erro;
+    if (modo == PRECISO) return b->precisa.erro;
+    return b->erro3;
+}
+
+static int blocos_melhores(const Bloco *b, double lambda) {
+    double melhor = 1e30;
+    int m_melhor = UNICO;
+    for (int m = 0; m < 4; m++) {
+        double j = (double)erro_modo(b, m) + lambda * BITS_MODO[m];
+        if (j < melhor) {
+            melhor = j;
+            m_melhor = m;
+        }
+    }
+    return m_melhor;
+}
+
+static int total_bits_blocos(Bloco *blocos, int n, double lambda) {
+    int total = 24;
+    for (int i = 0; i < n; i++) {
+        blocos[i].modo = blocos_melhores(&blocos[i], lambda);
+        total += BITS_MODO[blocos[i].modo];
+    }
+    return total;
+}
+
 typedef struct { int id, modo, ganho, bits; } Opcao;
 
-static int comparar(const void *x, const void *y) {
+static int comparar_up(const void *x, const void *y) {
     const Opcao *a = x, *b = y;
-    int dif = b->ganho * a->bits - a->ganho * b->bits;
-    if (dif) return dif;
-    if (a->id != b->id) return a->id - b->id;
-    return a->modo - b->modo;
+    double ra = (double)a->ganho / a->bits;
+    double rb = (double)b->ganho / b->bits;
+    if (rb > ra) return 1;
+    if (rb < ra) return -1;
+    return a->id - b->id;
 }
 
 static void gravar(Bitstream *bs, const Bloco *b) {
@@ -149,9 +185,9 @@ static void gravar(Bitstream *bs, const Bloco *b) {
 
 static int adaptativo(Bitstream *bs, const ImagemPGM *img) {
     int lado = img->largura, n = lado * lado / 16;
-    int saldo = n - 24, qtd = 0;
+    int orcamento = 2 * lado * lado;
     Bloco *blocos = calloc(n, sizeof *blocos);
-    Opcao *op = malloc(2 * n * sizeof *op);
+    Opcao *op = malloc(3 * n * sizeof *op);
     if (!blocos || !op) {
         free(blocos);
         free(op);
@@ -163,45 +199,55 @@ static int adaptativo(Bitstream *bs, const ImagemPGM *img) {
         int menor = s.soma[1];
         int maior = s.soma[16] - s.soma[15];
         if (menor == maior) {
-            b->modo = UNICO;
             b->unico = menor;
-            saldo += 21;
+            b->erro_u = custo(s.soma[16], 16, menor);
+            b->normal = (Dupla){menor, menor, b->erro_u, 65535u};
+            b->precisa = b->normal;
+            b->erro3 = b->erro_u;
+            b->modo = UNICO;
             continue;
         }
-        int custo_preciso = 4;
-        int custo_triplo = 19;
         b->normal = dupla(&s, 7);
         b->precisa = dupla(&s, 8);
         b->unico = tom(s.soma[16], 16, 8);
-        int erro = b->normal.erro;
-        int unico = custo(s.soma[16], 16, b->unico);
-        if (unico <= erro + LIMIAR_UNICO) {
-            b->modo = UNICO;
-            saldo += 21;
-            erro = unico;
-            custo_preciso = 25;
-            custo_triplo = 40;
-        }
-        if (erro > b->precisa.erro)
-            op[qtd++] = (Opcao){i, PRECISO, erro - b->precisa.erro, custo_preciso};
+        b->erro_u = custo(s.soma[16], 16, b->unico);
         tripla(&s, b);
-        if (erro > b->erro3)
-            op[qtd++] = (Opcao){i, TRIPLO, erro - b->erro3, custo_triplo};
     }
-    qsort(op, qtd, sizeof *op, comparar);
+
+    double lo = 0.0, hi = 1e7;
+    for (int it = 0; it < 45; it++) {
+        double mid = 0.5 * (lo + hi);
+        if (total_bits_blocos(blocos, n, mid) > orcamento) lo = mid;
+        else hi = mid;
+    }
+    int usados = total_bits_blocos(blocos, n, hi);
+    int saldo = orcamento - usados;
+
+    int qtd = 0;
+    for (int i = 0; i < n; i++) {
+        Bloco *b = &blocos[i];
+        int e0 = erro_modo(b, b->modo);
+        int b0 = BITS_MODO[b->modo];
+        for (int m = b->modo + 1; m < 4; m++) {
+            int e1 = erro_modo(b, m);
+            int extra = BITS_MODO[m] - b0;
+            if (extra > 0 && extra <= saldo && e0 > e1) {
+                op[qtd++] = (Opcao){i, m, e0 - e1, extra};
+            }
+        }
+    }
+    qsort(op, qtd, sizeof *op, comparar_up);
     for (int i = 0; i < qtd; i++) {
         Bloco *b = &blocos[op[i].id];
-        if (b->modo == TRIPLO) continue;
-        int extra = op[i].bits;
-        if (b->modo == PRECISO) {
-            if (b->erro3 >= b->precisa.erro) continue;
-            extra = 15;
-        }
-        if (extra <= saldo) {
+        int e0 = erro_modo(b, b->modo);
+        int e1 = erro_modo(b, op[i].modo);
+        int extra = BITS_MODO[op[i].modo] - BITS_MODO[b->modo];
+        if (extra > 0 && extra <= saldo && e0 > e1) {
             saldo -= extra;
             b->modo = op[i].modo;
         }
     }
+
     for (int i = 0; i < n && !bs->erro; i++) gravar(bs, &blocos[i]);
     free(blocos);
     free(op);

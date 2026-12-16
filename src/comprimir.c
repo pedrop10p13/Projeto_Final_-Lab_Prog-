@@ -24,17 +24,6 @@ static const int ZIGZAG[64] = {
     53, 60, 61, 54, 47, 55, 62, 63
 };
 
-static const int QBASE[64] = {
-     8,  6,  5,  8, 12, 20, 26, 31,
-     6,  6,  7, 10, 13, 29, 30, 28,
-     7,  7,  8, 12, 20, 29, 35, 28,
-     7,  9, 11, 15, 26, 44, 40, 31,
-     9, 11, 19, 28, 34, 55, 52, 39,
-    12, 18, 28, 32, 41, 52, 57, 46,
-    25, 32, 39, 44, 52, 61, 60, 51,
-    36, 46, 48, 49, 56, 50, 52, 50
-};
-
 static int expoente(int n) {
     int e = 0;
     while (n > 1) {
@@ -44,30 +33,62 @@ static int expoente(int n) {
     return e;
 }
 
-static int bits_unsigned_eg(unsigned v) {
-    unsigned code = v + 1u;
-    int len = 0;
-    while (code > 0) {
-        len++;
-        code >>= 1;
+static int categoria(int v) {
+    if (v == 0) return 0;
+    int a = (v > 0) ? v : -v;
+    int cat = 0;
+    while (a > 0) {
+        cat++;
+        a >>= 1;
     }
-    return 2 * len - 1;
+    return cat;
 }
 
-static void escrever_unsigned_eg(Bitstream *bs, unsigned v) {
-    unsigned code = v + 1u;
-    int len = 0;
-    unsigned tmp = code;
-    while (tmp > 0) {
-        len++;
-        tmp >>= 1;
-    }
-    for (int i = 0; i < len - 1; i++) escrever_bits(bs, 0, 1);
-    escrever_bits(bs, code, len);
+static int bits_cat(int n) {
+    return n + 1;
 }
 
-static unsigned mapear_signed(int v) {
-    return (v > 0) ? (unsigned)(2 * v - 1) : (unsigned)(-2 * v);
+static void escrever_cat(Bitstream *bs, int n) {
+    for (int i = 0; i < n; i++) escrever_bits(bs, 0, 1);
+    escrever_bits(bs, 1, 1);
+}
+
+static void escrever_val_cat(Bitstream *bs, int v, int cat) {
+    if (cat == 0) return;
+    unsigned code = (v > 0) ? (unsigned)v : (unsigned)(v + (1 << cat) - 1);
+    escrever_bits(bs, code, cat);
+}
+
+static int bits_dc(int diff) {
+    int cat = categoria(diff);
+    return bits_cat(cat) + cat;
+}
+
+static void escrever_dc(Bitstream *bs, int diff) {
+    int cat = categoria(diff);
+    escrever_cat(bs, cat);
+    escrever_val_cat(bs, diff, cat);
+}
+
+static int bits_run(unsigned run) {
+    if (run == 0) return 1;
+    if (run == 1) return 2;
+    if (run <= 3) return 4;
+    return 9;
+}
+
+static void escrever_run(Bitstream *bs, unsigned run) {
+    if (run == 0) {
+        escrever_bits(bs, 0, 1);
+    } else if (run == 1) {
+        escrever_bits(bs, 2, 2);
+    } else if (run <= 3) {
+        escrever_bits(bs, 6, 3);
+        escrever_bits(bs, run - 2, 1);
+    } else {
+        escrever_bits(bs, 7, 3);
+        escrever_bits(bs, run - 4, 6);
+    }
 }
 
 static void dct_8x8(const double pix[64], double out[64]) {
@@ -99,65 +120,58 @@ static void dct_8x8(const double pix[64], double out[64]) {
 }
 
 static long contar_bits_dct(const double *coefs, int nblocos, int q_int) {
-    double scale = (double)q_int / 100.0;
-    double qmat[64];
-    for (int i = 0; i < 64; i++) {
-        double v = QBASE[i] * scale;
-        qmat[i] = (v < 1.0) ? 1.0 : v;
-    }
+    double q = (double)q_int / 100.0;
+    if (q < 1.0) q = 1.0;
     long total = 24 + 16;
     int dc_prev = 0;
     for (int b = 0; b < nblocos; b++) {
         const double *cf = &coefs[b * 64];
-        int qdc = (int)floor(cf[0] / qmat[0] + 0.5);
-        total += bits_unsigned_eg(mapear_signed(qdc - dc_prev));
+        int qdc = (int)floor(cf[0] / q + 0.5);
+        total += bits_dc(qdc - dc_prev);
         dc_prev = qdc;
 
         int run = 0;
         for (int k = 1; k < 64; k++) {
-            int idx = ZIGZAG[k];
-            int qv = (int)floor(cf[idx] / qmat[idx] + 0.5);
+            int qv = (int)floor(cf[ZIGZAG[k]] / q + 0.5);
             if (qv == 0) {
                 run++;
             } else {
-                total += bits_unsigned_eg((unsigned)run);
-                total += bits_unsigned_eg(mapear_signed(qv));
+                int cat = categoria(qv);
+                total += 1 + bits_run((unsigned)run) + bits_cat(cat - 1) + cat;
                 run = 0;
             }
         }
-        if (run > 0) total += bits_unsigned_eg(64u);
+        if (run > 0) total += 1;
     }
     return total;
 }
 
 static void gravar_dct(Bitstream *bs, const double *coefs, int nblocos, int q_int) {
-    double scale = (double)q_int / 100.0;
-    double qmat[64];
-    for (int i = 0; i < 64; i++) {
-        double v = QBASE[i] * scale;
-        qmat[i] = (v < 1.0) ? 1.0 : v;
-    }
+    double q = (double)q_int / 100.0;
+    if (q < 1.0) q = 1.0;
     escrever_bits(bs, (unsigned)q_int, 16);
     int dc_prev = 0;
     for (int b = 0; b < nblocos && !bs->erro; b++) {
         const double *cf = &coefs[b * 64];
-        int qdc = (int)floor(cf[0] / qmat[0] + 0.5);
-        escrever_unsigned_eg(bs, mapear_signed(qdc - dc_prev));
+        int qdc = (int)floor(cf[0] / q + 0.5);
+        escrever_dc(bs, qdc - dc_prev);
         dc_prev = qdc;
 
         int run = 0;
         for (int k = 1; k < 64; k++) {
-            int idx = ZIGZAG[k];
-            int qv = (int)floor(cf[idx] / qmat[idx] + 0.5);
+            int qv = (int)floor(cf[ZIGZAG[k]] / q + 0.5);
             if (qv == 0) {
                 run++;
             } else {
-                escrever_unsigned_eg(bs, (unsigned)run);
-                escrever_unsigned_eg(bs, mapear_signed(qv));
+                int cat = categoria(qv);
+                escrever_bits(bs, 1, 1);
+                escrever_run(bs, (unsigned)run);
+                escrever_cat(bs, cat - 1);
+                escrever_val_cat(bs, qv, cat);
                 run = 0;
             }
         }
-        if (run > 0) escrever_unsigned_eg(bs, 64u);
+        if (run > 0) escrever_bits(bs, 0, 1);
     }
 }
 
@@ -186,7 +200,7 @@ int comprimir_ambtc(const ImagemPGM *img, const char *saida, int bloco, int bits
     }
 
     long orcamento = 2L * lado * lado;
-    int lo = 1, hi = 4000, melhor_q = 4000;
+    int lo = 100, hi = 25000, melhor_q = 25000;
     while (lo <= hi) {
         int mid = lo + (hi - lo) / 2;
         if (contar_bits_dct(coefs, nblocos, mid) <= orcamento) {

@@ -23,17 +23,6 @@ static const int ZIGZAG[64] = {
     53, 60, 61, 54, 47, 55, 62, 63
 };
 
-static const int QBASE[64] = {
-     8,  6,  5,  8, 12, 20, 26, 31,
-     6,  6,  7, 10, 13, 29, 30, 28,
-     7,  7,  8, 12, 20, 29, 35, 28,
-     7,  9, 11, 15, 26, 44, 40, 31,
-     9, 11, 19, 28, 34, 55, 52, 39,
-    12, 18, 28, 32, 41, 52, 57, 46,
-    25, 32, 39, 44, 52, 61, 60, 51,
-    36, 46, 48, 49, 56, 50, 52, 50
-};
-
 int ler_cabecalho(Bitstream *bs, Parametros *p) {
     unsigned lado = ler_bits(bs, 8);
     unsigned bloco = ler_bits(bs, 8);
@@ -46,30 +35,34 @@ int ler_cabecalho(Bitstream *bs, Parametros *p) {
     return 1;
 }
 
-static int ler_signed_eg(Bitstream *bs) {
-    int zeros = 0;
+static int ler_cat(Bitstream *bs) {
+    int n = 0;
     while (!bs->erro) {
-        unsigned b = ler_bits(bs, 1);
-        if (b == 1) break;
-        zeros++;
-        if (zeros > 24) return 0;
+        if (ler_bits(bs, 1) == 1) break;
+        n++;
+        if (n > 15) return 0;
     }
-    unsigned resto = (zeros > 0) ? ler_bits(bs, zeros) : 0;
-    unsigned code = ((1u << zeros) - 1u) + resto;
-    if (code == 0) return 0;
-    return (code & 1u) ? (int)((code + 1u) >> 1) : -(int)(code >> 1);
+    return n;
 }
 
-static unsigned ler_unsigned_eg(Bitstream *bs) {
-    int zeros = 0;
-    while (!bs->erro) {
-        unsigned b = ler_bits(bs, 1);
-        if (b == 1) break;
-        zeros++;
-        if (zeros > 24) return 0;
-    }
-    unsigned resto = (zeros > 0) ? ler_bits(bs, zeros) : 0;
-    return ((1u << zeros) - 1u) + resto;
+static int ler_val_cat(Bitstream *bs, int cat) {
+    if (cat == 0) return 0;
+    unsigned v = ler_bits(bs, cat);
+    unsigned lim = 1u << (cat - 1);
+    if (v >= lim) return (int)v;
+    return (int)v - (int)((1u << cat) - 1u);
+}
+
+static int ler_signed_dc(Bitstream *bs) {
+    int cat = ler_cat(bs);
+    return ler_val_cat(bs, cat);
+}
+
+static unsigned ler_run(Bitstream *bs) {
+    if (ler_bits(bs, 1) == 0) return 0;
+    if (ler_bits(bs, 1) == 0) return 1;
+    if (ler_bits(bs, 1) == 0) return 2 + ler_bits(bs, 1);
+    return 4 + ler_bits(bs, 6);
 }
 
 static void idct_8x8(const double coef[64], double out[64]) {
@@ -104,37 +97,35 @@ static int descomprimir_dct(Bitstream *bs, ImagemPGM *img) {
     int lado = img->largura;
     unsigned q_int = ler_bits(bs, 16);
     if (bs->erro || q_int == 0) return 0;
-    double scale = (double)q_int / 100.0;
-    double qmat[64];
-    for (int i = 0; i < 64; i++) {
-        double v = QBASE[i] * scale;
-        qmat[i] = (v < 1.0) ? 1.0 : v;
-    }
+    double q = (double)q_int / 100.0;
+    if (q < 1.0) q = 1.0;
+
     int dc_prev = 0;
     for (int by = 0; by < lado; by += 8) {
         for (int bx = 0; bx < lado; bx += 8) {
             int qcoef[64];
             for (int i = 0; i < 64; i++) qcoef[i] = 0;
-            int dc_diff = ler_signed_eg(bs);
+            int dc_diff = ler_signed_dc(bs);
             if (bs->erro) return 0;
             dc_prev += dc_diff;
             qcoef[0] = dc_prev;
 
             int k = 1;
             while (k < 64) {
-                unsigned run = ler_unsigned_eg(bs);
+                if (ler_bits(bs, 1) == 0) break;
+                unsigned run = ler_run(bs);
                 if (bs->erro) return 0;
-                if (run == 64) break;
                 k += (int)run;
                 if (k >= 64) return 0;
-                int val = ler_signed_eg(bs);
+                int cat = ler_cat(bs) + 1;
+                int val = ler_val_cat(bs, cat);
                 if (bs->erro) return 0;
                 qcoef[ZIGZAG[k]] = val;
                 k++;
             }
 
             double coef[64], pix[64];
-            for (int i = 0; i < 64; i++) coef[i] = qcoef[i] * qmat[i];
+            for (int i = 0; i < 64; i++) coef[i] = qcoef[i] * q;
             idct_8x8(coef, pix);
             for (int y = 0; y < 8; y++) {
                 for (int x = 0; x < 8; x++) {

@@ -7,7 +7,33 @@
 /****************************************************************************************************************************/
 
 #include "btc.h"
+#include <math.h>
 #include <stdlib.h>
+
+#define PI 3.14159265358979323846
+#define MODO_DCT 99
+
+static const int ZIGZAG[64] = {
+     0,  1,  8, 16,  9,  2,  3, 10,
+    17, 24, 32, 25, 18, 11,  4,  5,
+    12, 19, 26, 33, 40, 48, 41, 34,
+    27, 20, 13,  6,  7, 14, 21, 28,
+    35, 42, 49, 56, 57, 50, 43, 36,
+    29, 22, 15, 23, 30, 37, 44, 51,
+    58, 59, 52, 45, 38, 31, 39, 46,
+    53, 60, 61, 54, 47, 55, 62, 63
+};
+
+static const int QBASE[64] = {
+     8,  6,  5,  8, 12, 20, 26, 31,
+     6,  6,  7, 10, 13, 29, 30, 28,
+     7,  7,  8, 12, 20, 29, 35, 28,
+     7,  9, 11, 15, 26, 44, 40, 31,
+     9, 11, 19, 28, 34, 55, 52, 39,
+    12, 18, 28, 32, 41, 52, 57, 46,
+    25, 32, 39, 44, 52, 61, 60, 51,
+    36, 46, 48, 49, 56, 50, 52, 50
+};
 
 static int expoente(int n) {
     int e = 0;
@@ -18,297 +44,168 @@ static int expoente(int n) {
     return e;
 }
 
-static int custo(int soma, int n, int tom) {
-    return tom * (n * tom - 2 * soma);
+static int bits_unsigned_eg(unsigned v) {
+    unsigned code = v + 1u;
+    int len = 0;
+    while (code > 0) {
+        len++;
+        code >>= 1;
+    }
+    return 2 * len - 1;
 }
 
-typedef struct {
-    int a, b, erro;
-    unsigned mapa;
-} Dupla;
-
-typedef struct {
-    int soma[17], ordem[16];
-    unsigned mapa[17];
-} Amostras;
-
-static Amostras ordenar(const ImagemPGM *img, int x, int y) {
-    Amostras s;
-    for (int i = 0; i < 17; i++) {
-        s.soma[i] = 0;
-        s.mapa[i] = 0;
+static void escrever_unsigned_eg(Bitstream *bs, unsigned v) {
+    unsigned code = v + 1u;
+    int len = 0;
+    unsigned tmp = code;
+    while (tmp > 0) {
+        len++;
+        tmp >>= 1;
     }
-    for (int i = 0; i < 16; i++) s.ordem[i] = 0;
-    int pixels[16];
-    for (int i = 0; i < 16; i++) {
-        pixels[i] = img->dados[(y + i / 4) * img->largura + x + i % 4];
-        int j = i;
-        while (j && pixels[s.ordem[j - 1]] > pixels[i]) {
-            s.ordem[j] = s.ordem[j - 1];
-            j--;
+    for (int i = 0; i < len - 1; i++) escrever_bits(bs, 0, 1);
+    escrever_bits(bs, code, len);
+}
+
+static unsigned mapear_signed(int v) {
+    return (v > 0) ? (unsigned)(2 * v - 1) : (unsigned)(-2 * v);
+}
+
+static void dct_8x8(const double pix[64], double out[64]) {
+    static double c[8][8];
+    static int init = 0;
+    if (!init) {
+        for (int u = 0; u < 8; u++) {
+            double alpha = (u == 0) ? sqrt(1.0 / 8.0) : sqrt(2.0 / 8.0);
+            for (int x = 0; x < 8; x++)
+                c[u][x] = alpha * cos((2.0 * x + 1.0) * u * PI / 16.0);
         }
-        s.ordem[j] = i;
+        init = 1;
     }
-    s.mapa[0] = 65535u;
-    for (int i = 0; i < 16; i++) {
-        s.soma[i+1] = s.soma[i] + pixels[s.ordem[i]];
-        s.mapa[i+1] = s.mapa[i] & ~(1u << (15 - s.ordem[i]));
+    double tmp[64];
+    for (int y = 0; y < 8; y++) {
+        for (int u = 0; u < 8; u++) {
+            double s = 0.0;
+            for (int x = 0; x < 8; x++) s += pix[y * 8 + x] * c[u][x];
+            tmp[y * 8 + u] = s;
+        }
     }
-    return s;
+    for (int u = 0; u < 8; u++) {
+        for (int v = 0; v < 8; v++) {
+            double s = 0.0;
+            for (int y = 0; y < 8; y++) s += tmp[y * 8 + u] * c[v][y];
+            out[v * 8 + u] = s;
+        }
+    }
 }
 
-static int tom(int soma, int n, int bits) {
-    if (bits == 7) {
-        int codigo = soma / (2 * n);
-        return 2 * codigo + 1;
+static long contar_bits_dct(const double *coefs, int nblocos, int q_int) {
+    double scale = (double)q_int / 100.0;
+    double qmat[64];
+    for (int i = 0; i < 64; i++) {
+        double v = QBASE[i] * scale;
+        qmat[i] = (v < 1.0) ? 1.0 : v;
     }
-    return (soma + n / 2) / n;
-}
+    long total = 24 + 16;
+    int dc_prev = 0;
+    for (int b = 0; b < nblocos; b++) {
+        const double *cf = &coefs[b * 64];
+        int qdc = (int)floor(cf[0] / qmat[0] + 0.5);
+        total += bits_unsigned_eg(mapear_signed(qdc - dc_prev));
+        dc_prev = qdc;
 
-static Dupla dupla(const Amostras *s, int bits) {
-    int total = s->soma[16];
-    int t = tom(total, 16, bits);
-    Dupla d = {t, t, custo(total, 16, t), 65535u};
-    for (int k = 1; k < 16; k++) {
-        int soma = s->soma[k];
-        int b = tom(soma, k, bits);
-        int a = tom(total - soma, 16 - k, bits);
-        int erro = custo(soma, k, b) + custo(total - soma, 16 - k, a);
-        if (erro < d.erro) d = (Dupla){a, b, erro, s->mapa[k]};
-    }
-    return d;
-}
-
-static void escrever_dupla(Bitstream *bs, Dupla d, int bits) {
-    escrever_bits(bs, d.a >> (8 - bits), bits);
-    escrever_bits(bs, d.b >> (8 - bits), bits);
-    escrever_bits(bs, d.mapa, 16);
-}
-
-typedef struct {
-    Dupla normal, precisa;
-    int unico, erro_u, tons[3], erro3, modo;
-    unsigned mapa3;
-} Bloco;
-
-static void tripla(const Amostras *s, Bloco *b) {
-    int melhor = 0, i1 = 0, i2 = 0;
-    for (int i = 1; i < 15; i++) {
-        int baixo = tom(s->soma[i], i, 7);
-        int base = custo(s->soma[i], i, baixo);
-        for (int j = i+1; j < 16; j++) {
-            int meio = s->soma[j] - s->soma[i];
-            int fim = s->soma[16] - s->soma[j];
-            int medio = tom(meio, j-i, 7);
-            int alto = tom(fim, 16-j, 7);
-            int erro = base + custo(meio, j-i, medio) + custo(fim, 16-j, alto);
-            if (!i1 || erro < melhor) {
-                melhor = erro;
-                i1 = i;
-                i2 = j;
-                b->tons[0] = baixo;
-                b->tons[1] = medio;
-                b->tons[2] = alto;
+        int run = 0;
+        for (int k = 1; k < 64; k++) {
+            int idx = ZIGZAG[k];
+            int qv = (int)floor(cf[idx] / qmat[idx] + 0.5);
+            if (qv == 0) {
+                run++;
+            } else {
+                total += bits_unsigned_eg((unsigned)run);
+                total += bits_unsigned_eg(mapear_signed(qv));
+                run = 0;
             }
         }
-    }
-    b->erro3 = melhor;
-    unsigned indice[16];
-    for (int i = 0; i < 16; i++) indice[s->ordem[i]] = (i >= i1) + (i >= i2);
-    for (int i = 0; i < 16; i++) b->mapa3 = 3 * b->mapa3 + indice[i];
-}
-
-enum { UNICO, NORMAL, PRECISO, TRIPLO };
-
-static const int BITS_MODO[4] = { 10, 31, 35, 50 };
-
-static int erro_modo(const Bloco *b, int modo) {
-    if (modo == UNICO) return b->erro_u;
-    if (modo == NORMAL) return b->normal.erro;
-    if (modo == PRECISO) return b->precisa.erro;
-    return b->erro3;
-}
-
-static int blocos_melhores(const Bloco *b, double lambda) {
-    double melhor = 1e30;
-    int m_melhor = UNICO;
-    for (int m = 0; m < 4; m++) {
-        double j = (double)erro_modo(b, m) + lambda * BITS_MODO[m];
-        if (j < melhor) {
-            melhor = j;
-            m_melhor = m;
-        }
-    }
-    return m_melhor;
-}
-
-static int total_bits_blocos(Bloco *blocos, int n, double lambda) {
-    int total = 24;
-    for (int i = 0; i < n; i++) {
-        blocos[i].modo = blocos_melhores(&blocos[i], lambda);
-        total += BITS_MODO[blocos[i].modo];
+        if (run > 0) total += bits_unsigned_eg(64u);
     }
     return total;
 }
 
-typedef struct { int id, modo, ganho, bits; } Opcao;
-
-static int comparar_up(const void *x, const void *y) {
-    const Opcao *a = x, *b = y;
-    double ra = (double)a->ganho / a->bits;
-    double rb = (double)b->ganho / b->bits;
-    if (rb > ra) return 1;
-    if (rb < ra) return -1;
-    return a->id - b->id;
-}
-
-static void gravar(Bitstream *bs, const Bloco *b) {
-    switch (b->modo) {
-        case NORMAL:
-            escrever_bits(bs, 0, 1);
-            escrever_dupla(bs, b->normal, 7);
-            break;
-        case UNICO:
-            escrever_bits(bs, 2, 2);
-            escrever_bits(bs, b->unico, 8);
-            break;
-        case PRECISO:
-            escrever_bits(bs, 6, 3);
-            escrever_dupla(bs, b->precisa, 8);
-            break;
-        case TRIPLO:
-            escrever_bits(bs, 7, 3);
-            for (int i = 0; i < 3; i++) escrever_bits(bs, b->tons[i] >> 1, 7);
-            escrever_bits(bs, b->mapa3, 26);
+static void gravar_dct(Bitstream *bs, const double *coefs, int nblocos, int q_int) {
+    double scale = (double)q_int / 100.0;
+    double qmat[64];
+    for (int i = 0; i < 64; i++) {
+        double v = QBASE[i] * scale;
+        qmat[i] = (v < 1.0) ? 1.0 : v;
     }
-}
+    escrever_bits(bs, (unsigned)q_int, 16);
+    int dc_prev = 0;
+    for (int b = 0; b < nblocos && !bs->erro; b++) {
+        const double *cf = &coefs[b * 64];
+        int qdc = (int)floor(cf[0] / qmat[0] + 0.5);
+        escrever_unsigned_eg(bs, mapear_signed(qdc - dc_prev));
+        dc_prev = qdc;
 
-static int adaptativo(Bitstream *bs, const ImagemPGM *img) {
-    int lado = img->largura, n = lado * lado / 16;
-    int orcamento = 2 * lado * lado;
-    Bloco *blocos = calloc(n, sizeof *blocos);
-    Opcao *op = malloc(3 * n * sizeof *op);
-    if (!blocos || !op) {
-        free(blocos);
-        free(op);
-        return 0;
-    }
-    for (int i = 0; i < n; i++) {
-        Amostras s = ordenar(img, (4*i) % lado, (4*i / lado) * 4);
-        Bloco *b = &blocos[i];
-        int menor = s.soma[1];
-        int maior = s.soma[16] - s.soma[15];
-        if (menor == maior) {
-            b->unico = menor;
-            b->erro_u = custo(s.soma[16], 16, menor);
-            b->normal = (Dupla){menor, menor, b->erro_u, 65535u};
-            b->precisa = b->normal;
-            b->erro3 = b->erro_u;
-            b->modo = UNICO;
-            continue;
-        }
-        b->normal = dupla(&s, 7);
-        b->precisa = dupla(&s, 8);
-        b->unico = tom(s.soma[16], 16, 8);
-        b->erro_u = custo(s.soma[16], 16, b->unico);
-        tripla(&s, b);
-    }
-
-    double lo = 0.0, hi = 1e7;
-    for (int it = 0; it < 45; it++) {
-        double mid = 0.5 * (lo + hi);
-        if (total_bits_blocos(blocos, n, mid) > orcamento) lo = mid;
-        else hi = mid;
-    }
-    int usados = total_bits_blocos(blocos, n, hi);
-    int saldo = orcamento - usados;
-
-    int qtd = 0;
-    for (int i = 0; i < n; i++) {
-        Bloco *b = &blocos[i];
-        int e0 = erro_modo(b, b->modo);
-        int b0 = BITS_MODO[b->modo];
-        for (int m = b->modo + 1; m < 4; m++) {
-            int e1 = erro_modo(b, m);
-            int extra = BITS_MODO[m] - b0;
-            if (extra > 0 && extra <= saldo && e0 > e1) {
-                op[qtd++] = (Opcao){i, m, e0 - e1, extra};
+        int run = 0;
+        for (int k = 1; k < 64; k++) {
+            int idx = ZIGZAG[k];
+            int qv = (int)floor(cf[idx] / qmat[idx] + 0.5);
+            if (qv == 0) {
+                run++;
+            } else {
+                escrever_unsigned_eg(bs, (unsigned)run);
+                escrever_unsigned_eg(bs, mapear_signed(qv));
+                run = 0;
             }
         }
+        if (run > 0) escrever_unsigned_eg(bs, 64u);
     }
-    qsort(op, qtd, sizeof *op, comparar_up);
-    for (int i = 0; i < qtd; i++) {
-        Bloco *b = &blocos[op[i].id];
-        int e0 = erro_modo(b, b->modo);
-        int e1 = erro_modo(b, op[i].modo);
-        int extra = BITS_MODO[op[i].modo] - BITS_MODO[b->modo];
-        if (extra > 0 && extra <= saldo && e0 > e1) {
-            saldo -= extra;
-            b->modo = op[i].modo;
-        }
-    }
-
-    for (int i = 0; i < n && !bs->erro; i++) gravar(bs, &blocos[i]);
-    free(blocos);
-    free(op);
-    return !bs->erro;
-}
-
-static void codificar_bloco(Bitstream *bs, const ImagemPGM *img, int x, int y,
-                            int bloco, int bits) {
-    if (bloco == 4 && bits == 7) {
-        Amostras s = ordenar(img, x, y);
-        escrever_dupla(bs, dupla(&s, 7), 7);
-        return;
-    }
-    int total = bloco * bloco;
-    long soma = 0, soma_alta = 0;
-    int altos = 0;
-    for (int j = 0; j < bloco; j++)
-        for (int i = 0; i < bloco; i++)
-            soma += img->dados[(y + j) * img->largura + x + i];
-
-    double media = (double)soma / total;
-    for (int j = 0; j < bloco; j++) {
-        for (int i = 0; i < bloco; i++) {
-            int pixel = img->dados[(y + j) * img->largura + x + i];
-            if (pixel >= media) {
-                soma_alta += pixel;
-                altos++;
-            }
-        }
-    }
-    int baixos = total - altos;
-    int alto = (int)((soma_alta + altos / 2) / altos);
-    int baixo = alto;
-    if (baixos > 0) {
-        long soma_baixa = soma - soma_alta;
-        baixo = (int)((soma_baixa + baixos / 2) / baixos);
-    }
-    escrever_bits(bs, alto >> (8 - bits), bits);
-    escrever_bits(bs, baixo >> (8 - bits), bits);
-    for (int j = 0; j < bloco; j++)
-        for (int i = 0; i < bloco; i++)
-            escrever_bits(bs, img->dados[(y + j) * img->largura + x + i] >= media, 1);
 }
 
 int comprimir_ambtc(const ImagemPGM *img, const char *saida, int bloco, int bits) {
-    if (!img || !img->dados || img->largura != img->altura || bloco < 4
-        || bloco > img->largura || (bloco & (bloco - 1)) || bits < 1 || (bits > 8 && !(bits == ADAPTATIVO && bloco == 4)))
-        return 0;
+    if (!img || !img->dados || img->largura != img->altura) return 0;
     int lado = img->largura;
     if (lado != 128 && lado != 256 && lado != 512 && lado != 1024) return 0;
-    Bitstream *bs = abrir_bitstream_escrita(saida);
-    if (!bs) return 0;
-    escrever_bits(bs, expoente(lado), 8);
-    escrever_bits(bs, expoente(bloco), 8);
-    escrever_bits(bs, bits, 8);
-    if (bits == ADAPTATIVO) {
-        int ok = adaptativo(bs, img);
-        return fechar_bitstream_escrita(bs) && ok;
+    (void)bloco;
+    (void)bits;
+
+    int nb_lado = lado / 8;
+    int nblocos = nb_lado * nb_lado;
+    double *coefs = malloc((size_t)nblocos * 64 * sizeof(double));
+    if (!coefs) return 0;
+
+    int b = 0;
+    for (int by = 0; by < lado; by += 8) {
+        for (int bx = 0; bx < lado; bx += 8) {
+            double pix[64];
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < 8; x++)
+                    pix[y * 8 + x] = (double)img->dados[(by + y) * lado + (bx + x)] - 128.0;
+            dct_8x8(pix, &coefs[b * 64]);
+            b++;
+        }
     }
-    for (int y = 0; y < lado && !bs->erro; y += bloco)
-        for (int x = 0; x < lado && !bs->erro; x += bloco)
-            codificar_bloco(bs, img, x, y, bloco, bits);
+
+    long orcamento = 2L * lado * lado;
+    int lo = 1, hi = 4000, melhor_q = 4000;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (contar_bits_dct(coefs, nblocos, mid) <= orcamento) {
+            melhor_q = mid;
+            hi = mid - 1;
+        } else {
+            lo = mid + 1;
+        }
+    }
+
+    Bitstream *bs = abrir_bitstream_escrita(saida);
+    if (!bs) {
+        free(coefs);
+        return 0;
+    }
+    escrever_bits(bs, expoente(lado), 8);
+    escrever_bits(bs, 3, 8);
+    escrever_bits(bs, MODO_DCT, 8);
+    gravar_dct(bs, coefs, nblocos, melhor_q);
+    free(coefs);
     return fechar_bitstream_escrita(bs);
 }

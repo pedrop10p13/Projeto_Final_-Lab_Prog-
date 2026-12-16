@@ -37,7 +37,7 @@ static int reconstruir_bloco(Bitstream *bs, ImagemPGM *img, Parametros p, int x,
         } else if (!ler_bits(bs, 1)) p.bits = 8;
         else {
             unsigned char tons[3];
-            for (int i = 0; i < 3; i++) tons[i] = (unsigned char)ler_bits(bs, 8);
+            for (int i = 0; i < 3; i++) tons[i] = ler_tom(bs, 7);
             unsigned mapa = ler_bits(bs, 26);
             if (bs->erro || tons[0] > tons[1] || tons[1] > tons[2] || mapa >= 43046721u) return 0;
             for (int i = 15; i >= 0; i--) {

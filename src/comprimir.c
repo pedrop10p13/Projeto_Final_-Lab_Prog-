@@ -87,7 +87,7 @@ static long codificar(Bitstream *bs, const double *coefs, int nblocos, int q_int
     return 40 + a.tamanho + 30;
 }
 
-int comprimir_ambtc(const ImagemPGM *img, const char *saida) {
+int comprimir_ambtc(const ImagemPGM *img, const char *saida, int bloco, int bits) {
     if (!img || !img->dados || img->largura != img->altura) return 0;
     int lado = img->largura;
     if (lado != 128 && lado != 256 && lado != 512 && lado != 1024) return 0;

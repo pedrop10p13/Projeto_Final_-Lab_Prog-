@@ -91,7 +91,9 @@ int comprimir_ambtc(const ImagemPGM *img, const char *saida, int bloco, int bits
     if (!img || !img->dados || img->largura != img->altura) return 0;
     int lado = img->largura;
     if (lado != 128 && lado != 256 && lado != 512 && lado != 1024) return 0;
-
+    (void)bloco;
+    (void)bits;
+    
     int nb_lado = lado / 8;
     int nblocos = nb_lado * nb_lado;
     double *coefs = malloc((size_t)nblocos * 64 * sizeof(double));

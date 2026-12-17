@@ -11,7 +11,7 @@
 #include <stdlib.h>
 
 #define PI 3.14159265358979323846
-#define MODO_DCT 99
+
 
 static const int ZIGZAG[64] = {
      0,  1,  8, 16,  9,  2,  3, 10,
@@ -31,64 +31,6 @@ static int expoente(int n) {
         e++;
     }
     return e;
-}
-
-static int categoria(int v) {
-    if (v == 0) return 0;
-    int a = (v > 0) ? v : -v;
-    int cat = 0;
-    while (a > 0) {
-        cat++;
-        a >>= 1;
-    }
-    return cat;
-}
-
-static int bits_cat(int n) {
-    return n + 1;
-}
-
-static void escrever_cat(Bitstream *bs, int n) {
-    for (int i = 0; i < n; i++) escrever_bits(bs, 0, 1);
-    escrever_bits(bs, 1, 1);
-}
-
-static void escrever_val_cat(Bitstream *bs, int v, int cat) {
-    if (cat == 0) return;
-    unsigned code = (v > 0) ? (unsigned)v : (unsigned)(v + (1 << cat) - 1);
-    escrever_bits(bs, code, cat);
-}
-
-static int bits_dc(int diff) {
-    int cat = categoria(diff);
-    return bits_cat(cat) + cat;
-}
-
-static void escrever_dc(Bitstream *bs, int diff) {
-    int cat = categoria(diff);
-    escrever_cat(bs, cat);
-    escrever_val_cat(bs, diff, cat);
-}
-
-static int bits_run(unsigned run) {
-    if (run == 0) return 1;
-    if (run == 1) return 2;
-    if (run <= 3) return 4;
-    return 9;
-}
-
-static void escrever_run(Bitstream *bs, unsigned run) {
-    if (run == 0) {
-        escrever_bits(bs, 0, 1);
-    } else if (run == 1) {
-        escrever_bits(bs, 2, 2);
-    } else if (run <= 3) {
-        escrever_bits(bs, 6, 3);
-        escrever_bits(bs, run - 2, 1);
-    } else {
-        escrever_bits(bs, 7, 3);
-        escrever_bits(bs, run - 4, 6);
-    }
 }
 
 static void dct_8x8(const double pix[64], double out[64]) {
@@ -119,60 +61,30 @@ static void dct_8x8(const double pix[64], double out[64]) {
     }
 }
 
-static long contar_bits_dct(const double *coefs, int nblocos, int q_int) {
-    double q = (double)q_int / 100.0;
-    if (q < 1.0) q = 1.0;
-    long total = 24 + 16;
-    int dc_prev = 0;
+#include "aritmetico.h"
+
+static long codificar(Bitstream *bs, const double *coefs, int nblocos, int q_int) {
+    Intervalo a = {.fim = UINT32_MAX, .fluxo = bs};
+    double q = q_int / 100.0;
+    int anterior = 0;
     for (int b = 0; b < nblocos; b++) {
-        const double *cf = &coefs[b * 64];
-        int qdc = (int)floor(cf[0] / q + 0.5);
-        total += bits_dc(qdc - dc_prev);
-        dc_prev = qdc;
-
-        int run = 0;
+        const double *cf = coefs + b * 64;
+        int dc = (int)round(cf[0] / q);
+        coeficiente(&a, dc - anterior, 0, 0);
+        anterior = dc;
+        int ativos = 0;
         for (int k = 1; k < 64; k++) {
-            int qv = (int)floor(cf[ZIGZAG[k]] / q + 0.5);
-            if (qv == 0) {
-                run++;
-            } else {
-                int cat = categoria(qv);
-                total += 1 + bits_run((unsigned)run) + bits_cat(cat - 1) + cat;
-                run = 0;
-            }
+            double v = cf[ZIGZAG[k]] / q;
+            int valor = (int)round(v);
+            if (fabs(v) < 0.72) valor = 0;
+            coeficiente(&a, valor, k, contexto_ac(ativos, k));
+            if (valor) ativos++;
         }
-        if (run > 0) total += 1;
     }
-    return total;
-}
-
-static void gravar_dct(Bitstream *bs, const double *coefs, int nblocos, int q_int) {
-    double q = (double)q_int / 100.0;
-    if (q < 1.0) q = 1.0;
-    escrever_bits(bs, (unsigned)q_int, 16);
-    int dc_prev = 0;
-    for (int b = 0; b < nblocos && !bs->erro; b++) {
-        const double *cf = &coefs[b * 64];
-        int qdc = (int)floor(cf[0] / q + 0.5);
-        escrever_dc(bs, qdc - dc_prev);
-        dc_prev = qdc;
-
-        int run = 0;
-        for (int k = 1; k < 64; k++) {
-            int qv = (int)floor(cf[ZIGZAG[k]] / q + 0.5);
-            if (qv == 0) {
-                run++;
-            } else {
-                int cat = categoria(qv);
-                escrever_bits(bs, 1, 1);
-                escrever_run(bs, (unsigned)run);
-                escrever_cat(bs, cat - 1);
-                escrever_val_cat(bs, qv, cat);
-                run = 0;
-            }
-        }
-        if (run > 0) escrever_bits(bs, 0, 1);
-    }
+    a.pendentes++;
+    emitir(&a, a.inicio >= QUARTO);
+    if (bs) escrever_bits(bs, 0, 30);
+    return 40 + a.tamanho + 30;
 }
 
 int comprimir_ambtc(const ImagemPGM *img, const char *saida, int bloco, int bits) {
@@ -200,10 +112,10 @@ int comprimir_ambtc(const ImagemPGM *img, const char *saida, int bloco, int bits
     }
 
     long orcamento = 2L * lado * lado;
-    int lo = 100, hi = 25000, melhor_q = 25000;
+    int lo = 100, hi = 25000, melhor_q = 0;
     while (lo <= hi) {
         int mid = lo + (hi - lo) / 2;
-        if (contar_bits_dct(coefs, nblocos, mid) <= orcamento) {
+        if (codificar(NULL, coefs, nblocos, mid) <= orcamento) {
             melhor_q = mid;
             hi = mid - 1;
         } else {
@@ -211,6 +123,13 @@ int comprimir_ambtc(const ImagemPGM *img, const char *saida, int bloco, int bits
         }
     }
 
+    if (!melhor_q) {
+        melhor_q = 65535;
+        if (codificar(NULL, coefs, nblocos, melhor_q) > orcamento) {
+            free(coefs);
+            return 0;
+        }
+    }
     Bitstream *bs = abrir_bitstream_escrita(saida);
     if (!bs) {
         free(coefs);
@@ -218,8 +137,9 @@ int comprimir_ambtc(const ImagemPGM *img, const char *saida, int bloco, int bits
     }
     escrever_bits(bs, expoente(lado), 8);
     escrever_bits(bs, 3, 8);
-    escrever_bits(bs, MODO_DCT, 8);
-    gravar_dct(bs, coefs, nblocos, melhor_q);
+    escrever_bits(bs, DCT_ARITMETICA, 8);
+    escrever_bits(bs, melhor_q, 16);
+    codificar(bs, coefs, nblocos, melhor_q);
     free(coefs);
     return fechar_bitstream_escrita(bs);
 }

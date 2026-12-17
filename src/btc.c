@@ -8,9 +8,10 @@
 
 #include "btc.h"
 #include <math.h>
+#include "aritmetico.h"
 
 #define PI 3.14159265358979323846
-#define MODO_DCT 99
+
 
 static const int ZIGZAG[64] = {
      0,  1,  8, 16,  9,  2,  3, 10,
@@ -27,8 +28,8 @@ int ler_cabecalho(Bitstream *bs, Parametros *p) {
     unsigned lado = ler_bits(bs, 8);
     unsigned bloco = ler_bits(bs, 8);
     unsigned bits = ler_bits(bs, 8);
-    if (bs->erro || lado < 7 || lado > 10 || bloco < 2 || bloco > lado) return 0;
-    if (bits != MODO_DCT && (bits < 1 || (bits > 8 && !(bits == ADAPTATIVO && bloco == 2)))) return 0;
+    if (bs->erro || lado < 7 || lado > 10 || bloco != 3) return 0;
+    if (bits != DCT_PREFIXO && bits != DCT_ARITMETICA) return 0;
     p->lado = 1 << lado;
     p->bloco = 1 << bloco;
     p->bits = (int)bits;
@@ -93,37 +94,51 @@ static void idct_8x8(const double coef[64], double out[64]) {
     }
 }
 
-static int descomprimir_dct(Bitstream *bs, ImagemPGM *img) {
+static int descomprimir_dct(Bitstream *bs, ImagemPGM *img, int novo) {
     int lado = img->largura;
     unsigned q_int = ler_bits(bs, 16);
     if (bs->erro || q_int == 0) return 0;
     double q = (double)q_int / 100.0;
     if (q < 1.0) q = 1.0;
 
+    Intervalo a = {.fim = UINT32_MAX, .fluxo = bs, .leitura = 1};
+    if (novo) a.codigo = ler_bits(bs, 32);
     int dc_prev = 0;
     for (int by = 0; by < lado; by += 8) {
         for (int bx = 0; bx < lado; bx += 8) {
             int qcoef[64];
             for (int i = 0; i < 64; i++) qcoef[i] = 0;
-            int dc_diff = ler_signed_dc(bs);
-            if (bs->erro) return 0;
-            dc_prev += dc_diff;
-            qcoef[0] = dc_prev;
+            if (novo) {
+                dc_prev += coeficiente(&a, 0, 0, 0);
+                qcoef[0] = dc_prev;
+                int ativos = 0;
+                for (int k = 1; k < 64; k++) {
+                    int v = coeficiente(&a, 0, k, contexto_ac(ativos, k));
+                    qcoef[ZIGZAG[k]] = v;
+                    if (v) ativos++;
+                }
+                if (bs->erro || dc_prev < -1024 || dc_prev > 1024) return 0;
+            } else {
+                int dc_diff = ler_signed_dc(bs);
+                if (bs->erro) return 0;
+                dc_prev += dc_diff;
+                qcoef[0] = dc_prev;
 
-            int k = 1;
-            while (k < 64) {
-                if (ler_bits(bs, 1) == 0) break;
-                unsigned run = ler_run(bs);
-                if (bs->erro) return 0;
-                k += (int)run;
-                if (k >= 64) return 0;
-                int cat = ler_cat(bs) + 1;
-                int val = ler_val_cat(bs, cat);
-                if (bs->erro) return 0;
-                qcoef[ZIGZAG[k]] = val;
-                k++;
+                int k = 1;
+                while (k < 64) {
+                    if (ler_bits(bs, 1) == 0) break;
+                    unsigned run = ler_run(bs);
+                    if (bs->erro) return 0;
+                    k += (int)run;
+                    if (k >= 64) return 0;
+                    int cat = ler_cat(bs) + 1;
+                    int val = ler_val_cat(bs, cat);
+                    if (bs->erro) return 0;
+                    qcoef[ZIGZAG[k]] = val;
+                    k++;
+                }
+
             }
-
             double coef[64], pix[64];
             for (int i = 0; i < 64; i++) coef[i] = qcoef[i] * q;
             idct_8x8(coef, pix);
@@ -148,11 +163,8 @@ ImagemPGM *descomprimir_ambtc(const char *entrada) {
     if (!ler_cabecalho(bs, &p)) goto fim;
     img = criar_pgm(p.lado, 255);
     if (!img) goto fim;
-    if (p.bits == MODO_DCT) {
-        if (!descomprimir_dct(bs, img)) goto invalido;
-    } else {
-        goto invalido;
-    }
+    if (!descomprimir_dct(bs, img, p.bits == DCT_ARITMETICA)) goto invalido;
+    if (bs->erro) goto invalido;
     if (bs->bits_no_buffer && ler_bits(bs, bs->bits_no_buffer) != 0) goto invalido;
     if (fgetc(bs->arquivo) != EOF || ferror(bs->arquivo)) goto invalido;
     goto fim;

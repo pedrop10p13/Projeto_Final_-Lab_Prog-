@@ -52,4 +52,4 @@ A função testar_padrao verifica o tamanho do BIN, as dimensões reconstruídas
 
 ## Uso de IA
 
-Usamos ChatGPT/Codex para apoiar a implementação, revisar e otimizar o código. A ferramenta ajudou a implementar a codificação aritmética, ajustar a quantização, adaptar os testes e conferir as medições. Também auxiliou na documentação e em partes das versões anteriores do compressor, do decoder, da biblioteca e do avaliador.
+Usamos ChatGPT/Codex e Gemini (Plus) para apoiar a implementação, revisar e otimizar o código. O ChatGPT/Codex ajudou a implementar a codificação aritmética, ajustar a quantização, adaptar os testes e conferir as medições, além de auxiliar na documentação e em partes das versões anteriores do compressor, do decoder, da biblioteca e do avaliador. O Gemini (Plus) auxiliou na transição inicial de AMBTC para DCT 8×8, na conferência dos resultados e do limite de bpp nas 37 imagens oficiais, na organização dos comandos de teste em PowerShell, na preparação de resumos da equipe e na compreensão conceitual e documentação do código.

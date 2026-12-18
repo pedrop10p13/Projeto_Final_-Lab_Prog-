@@ -8,7 +8,38 @@
 
 #include "btc.h"
 #include <assert.h>
+#include <stdlib.h>
 #include <string.h>
+
+static void testar_padrao(int lado, int com_ruido) {
+    ImagemPGM *img = criar_pgm(lado, 255);
+    assert(img);
+    srand(42);
+    for (int y = 0; y < lado; y++) {
+        for (int x = 0; x < lado; x++) {
+            int pixel = 255 * x / (lado - 1);
+            if (y < lado / 2 && x % 19 < 3) pixel = 0;
+            if (com_ruido && rand() % 20 == 0) pixel = rand() % 2 * 255;
+            img->dados[y * lado + x] = (unsigned char)pixel;
+        }
+    }
+    const char *bin = "teste_padrao.bin";
+    assert(comprimir_ambtc(img, bin, 4, ADAPTATIVO));
+    FILE *f = fopen(bin, "rb");
+    assert(f && fseek(f, 0, SEEK_END) == 0);
+    long bytes = ftell(f);
+    assert(bytes > 0 && bytes <= lado * lado / 4);
+    fclose(f);
+    ImagemPGM *rec = descomprimir_ambtc(bin);
+    assert(rec && rec->largura == lado && rec->altura == lado);
+    long erro = 0;
+    for (int i = 0; i < lado * lado; i++)
+        erro += abs(img->dados[i] - rec->dados[i]);
+    assert(erro < 20L * lado * lado);
+    liberar_pgm(rec);
+    liberar_pgm(img);
+    remove(bin);
+}
 
 int main(void) {
     const char *bin = "teste_local.bin";
@@ -131,6 +162,9 @@ int main(void) {
     liberar_pgm(img);
     remove(bin);
     remove(pgm);
+    testar_padrao(128, 0);
+    testar_padrao(512, 1);
+    testar_padrao(1024, 1);
     puts("Testes AMBTC OK");
     return 0;
 }

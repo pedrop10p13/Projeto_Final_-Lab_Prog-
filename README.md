@@ -67,3 +67,13 @@ Alguns trechos dos pedidos que fizemos à ferramenta:
 - “Organize tudo para que eu clone o repositorio do projeto e o organize perfeitamente.”
 - “Elimine elementos desnecessarios e otimize.”
 - “Não faça grandes mudanças por favor, principalmente nos codigos que competem aos outros, apenas otimize.”
+
+## Testes para a apresentação
+
+O alvo `mingw32-make test` também gera um gradiente com barras finas em 128 × 128 e versões com ruído impulsivo em 512 × 512 e 1024 × 1024. A amostra de 256 × 256 já faz parte da suíte. Execute os testes sem definir NDEBUG e em uma pasta sem arquivos pessoais chamados teste_local.bin, teste_local.pgm ou teste_padrao.bin.
+
+A função testar_padrao verifica o tamanho do BIN, as dimensões reconstruídas e um erro absoluto médio inferior a 20 níveis de cinza nesses padrões. Esse último limite é um critério interno para detectar falhas grosseiras. A competição usa PSNR. Os testes adicionais não entram no CSV oficial e não modificam a compressão.
+
+## Uso de IA no histórico da equipe (inclui a versão DCT anterior)
+
+Usamos ChatGPT/Codex e Gemini (Plus) para apoiar a implementação, revisar e otimizar o código. O ChatGPT/Codex ajudou a implementar a codificação aritmética, ajustar a quantização, adaptar os testes e conferir as medições, além de auxiliar na documentação e em partes das versões anteriores do compressor, do decoder, da biblioteca e do avaliador. O Gemini (Plus) auxiliou na transição inicial de AMBTC para DCT 8×8, na conferência dos resultados e do limite de bpp nas 37 imagens oficiais, na organização dos comandos de teste em PowerShell, na preparação de resumos da equipe e na compreensão conceitual e documentação do código.

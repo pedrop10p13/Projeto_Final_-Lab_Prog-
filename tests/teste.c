@@ -122,7 +122,7 @@ int main(void) {
     assert(corrompido);
     escrever_bits(corrompido, 7, 8);
     escrever_bits(corrompido, 2, 8);
-    escrever_bits(corrompido, ADAPTATIVO, 8);
+    escrever_bits(corrompido, ANTERIOR, 8);
     escrever_bits(corrompido, 7, 3);
     escrever_bits(corrompido, 0, 24);
     escrever_bits(corrompido, 43046721u, 26);

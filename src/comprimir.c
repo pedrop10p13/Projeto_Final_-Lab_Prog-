@@ -80,132 +80,56 @@ static void escrever_dupla(Bitstream *bs, Dupla d, int bits) {
     escrever_bits(bs, d.mapa, 16);
 }
 
-typedef struct {
-    Dupla normal, precisa;
-    int unico, tons[3], erro3, modo;
-    unsigned mapa3;
-} Bloco;
+#include "aritmetico.h"
 
-static void tripla(const Amostras *s, Bloco *b) {
-    int melhor = 0, i1 = 0, i2 = 0;
-    for (int i = 1; i < 15; i++) {
-        int baixo = tom(s->soma[i], i, 8);
-        int base = custo(s->soma[i], i, baixo);
-        for (int j = i+1; j < 16; j++) {
-            int meio = s->soma[j] - s->soma[i];
-            int fim = s->soma[16] - s->soma[j];
-            int medio = tom(meio, j-i, 8);
-            int alto = tom(fim, 16-j, 8);
-            int erro = base + custo(meio, j-i, medio) + custo(fim, 16-j, alto);
-            if (!i1 || erro < melhor) {
-                melhor = erro;
-                i1 = i;
-                i2 = j;
-                b->tons[0] = baixo;
-                b->tons[1] = medio;
-                b->tons[2] = alto;
-            }
-        }
+static void dividir(const Amostras *s, int ini, int fim, int nivel, unsigned char *tons) {
+    int soma = s->soma[fim] - s->soma[ini];
+    int n = fim - ini;
+    int corte = ini;
+    while (corte < fim && (s->soma[corte+1] - s->soma[corte])*n < soma) corte++;
+    if (nivel && corte > ini && corte < fim) {
+        dividir(s, ini, corte, nivel-1, tons);
+        dividir(s, corte, fim, nivel-1, tons);
+        return;
     }
-    b->erro3 = melhor;
-    unsigned indice[16];
-    for (int i = 0; i < 16; i++) indice[s->ordem[i]] = (i >= i1) + (i >= i2);
-    for (int i = 0; i < 16; i++) b->mapa3 = 3 * b->mapa3 + indice[i];
-}
-
-enum { NORMAL, UNICO, PRECISO, TRIPLO };
-typedef struct { int id, modo, ganho, bits; } Opcao;
-
-static int comparar(const void *x, const void *y) {
-    const Opcao *a = x, *b = y;
-    int dif = b->ganho * a->bits - a->ganho * b->bits;
-    if (dif) return dif;
-    if (a->id != b->id) return a->id - b->id;
-    return a->modo - b->modo;
-}
-
-static void gravar(Bitstream *bs, const Bloco *b) {
-    switch (b->modo) {
-        case NORMAL:
-            escrever_bits(bs, 0, 1);
-            escrever_dupla(bs, b->normal, 7);
-            break;
-        case UNICO:
-            escrever_bits(bs, 2, 2);
-            escrever_bits(bs, b->unico, 8);
-            break;
-        case PRECISO:
-            escrever_bits(bs, 6, 3);
-            escrever_dupla(bs, b->precisa, 8);
-            break;
-        case TRIPLO:
-            escrever_bits(bs, 7, 3);
-            for (int i = 0; i < 3; i++) escrever_bits(bs, b->tons[i], 8);
-            escrever_bits(bs, b->mapa3, 26);
-    }
+    int t = (soma + n/2) / n;
+    for (int i = ini; i < fim; i++) tons[s->ordem[i]] = (unsigned char)t;
 }
 
 static int adaptativo(Bitstream *bs, const ImagemPGM *img) {
-    int lado = img->largura, n = lado * lado / 16;
-    int saldo = n - 24, qtd = 0;
-    Bloco *blocos = calloc(n, sizeof *blocos);
-    Opcao *op = malloc(2 * n * sizeof *op);
-    if (!blocos || !op) {
-        free(blocos);
-        free(op);
+    int lado = img->largura, total = lado * lado;
+    unsigned char *tons = malloc(total), *indices = malloc(total);
+    if (!tons || !indices) {
+        free(tons);
+        free(indices);
         return 0;
     }
-    for (int i = 0; i < n; i++) {
-        Amostras s = ordenar(img, (4*i) % lado, (4*i / lado) * 4);
-        Bloco *b = &blocos[i];
-        int menor = s.soma[1];
-        int maior = s.soma[16] - s.soma[15];
-        if (menor == maior) {
-            b->modo = UNICO;
-            b->unico = menor;
-            saldo += 21;
-            continue;
+    for (int y = 0; y < lado; y += 4)
+        for (int x = 0; x < lado; x += 4) {
+            Amostras s = ordenar(img,x,y);
+            unsigned char bloco[16];
+            dividir(&s,0,16,4,bloco);
+            for (int i = 0; i < 16; i++)
+                tons[(y+i/4)*lado+x+i%4] = bloco[i];
         }
-        int custo_preciso = 4;
-        int custo_triplo = 22;
-        b->normal = dupla(&s, 7);
-        b->precisa = dupla(&s, 8);
-        b->unico = tom(s.soma[16], 16, 8);
-        int erro = b->normal.erro;
-        int unico = custo(s.soma[16], 16, b->unico);
-        if (unico <= erro) {
-            b->modo = UNICO;
-            saldo += 21;
-            erro = unico;
-            custo_preciso = 25;
-            custo_triplo = 43;
-        }
-        if (erro > b->precisa.erro)
-            op[qtd++] = (Opcao){i, PRECISO, erro - b->precisa.erro, custo_preciso};
-        tripla(&s, b);
-        if (erro > b->erro3)
-            op[qtd++] = (Opcao){i, TRIPLO, erro - b->erro3, custo_triplo};
+    int lo = 100, hi = 25500, escolhido = 0;
+    while (lo <= hi) {
+        int q = (lo + hi)/2;
+        for (int i = 0; i < total; i++) indices[i] = (100*tons[i]+q/2)/q;
+        if (mapa(NULL, indices, lado, 0) <= 2L*total) {
+            escolhido = q;
+            hi = q - 1;
+        } else lo = q + 1;
     }
-    qsort(op, qtd, sizeof *op, comparar);
-    for (int i = 0; i < qtd; i++) {
-        Bloco *b = &blocos[op[i].id];
-        if (b->modo == TRIPLO) continue;
-        int extra = op[i].bits;
-        if (b->modo == PRECISO) {
-            if (b->erro3 >= b->precisa.erro) continue;
-            extra = 18;
-        }
-        if (extra <= saldo) {
-            saldo -= extra;
-            b->modo = op[i].modo;
-        }
+    if (escolhido) {
+        escrever_bits(bs, escolhido, 16);
+        for (int i = 0; i < total; i++) indices[i] = (100*tons[i]+escolhido/2)/escolhido;
+        mapa(bs, indices, lado, 0);
     }
-    for (int i = 0; i < n && !bs->erro; i++) gravar(bs, &blocos[i]);
-    free(blocos);
-    free(op);
-    return !bs->erro;
+    free(tons);
+    free(indices);
+    return escolhido && !bs->erro;
 }
-
 
 static void codificar_bloco(Bitstream *bs, const ImagemPGM *img, int x, int y,
                             int bloco, int bits) {

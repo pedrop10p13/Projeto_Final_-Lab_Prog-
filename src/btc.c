@@ -7,13 +7,14 @@
 /****************************************************************************************************************************/
 
 #include "btc.h"
+#include "aritmetico.h"
 
 int ler_cabecalho(Bitstream *bs, Parametros *p) {
     unsigned lado = ler_bits(bs, 8);
     unsigned bloco = ler_bits(bs, 8);
     unsigned bits = ler_bits(bs, 8);
     if (bs->erro || lado < 7 || lado > 10 || bloco < 2 || bloco > lado
-        || bits < 1 || (bits > 8 && !(bits == ADAPTATIVO && bloco == 2))) return 0;
+        || bits < 1 || (bits > 8 && !((bits == ADAPTATIVO || bits == ANTERIOR) && bloco == 2))) return 0;
     p->lado = 1 << lado;
     p->bloco = 1 << bloco;
     p->bits = (int)bits;
@@ -27,7 +28,7 @@ static unsigned char ler_tom(Bitstream *bs, int bits) {
 }
 
 static int reconstruir_bloco(Bitstream *bs, ImagemPGM *img, Parametros p, int x, int y) {
-    if (p.bits == ADAPTATIVO) {
+    if (p.bits == ANTERIOR) {
         if (!ler_bits(bs, 1)) p.bits = 7;
         else if (!ler_bits(bs, 1)) {
             unsigned char t = (unsigned char)ler_bits(bs, 8);
@@ -87,7 +88,15 @@ ImagemPGM *descomprimir_ambtc(const char *entrada) {
     if (!ler_cabecalho(bs, &p)) goto fim;
     img = criar_pgm(p.lado, 255);
     if (!img) goto fim;
-    for (int y = 0; y < p.lado; y += p.bloco)
+    if (p.bits == ADAPTATIVO) {
+        int q = ler_bits(bs,16);
+        if (q < 100 || q > 25500 || !mapa(bs,img->dados,p.lado,1)) goto invalido;
+        for (int i = 0; i < p.lado*p.lado; i++) {
+            int v = (img->dados[i]*q+50)/100;
+            if (v > 255) v = 255;
+            img->dados[i] = (unsigned char)v;
+        }
+    } else for (int y = 0; y < p.lado; y += p.bloco)
         for (int x = 0; x < p.lado; x += p.bloco)
             if (!reconstruir_bloco(bs, img, p, x, y)) goto invalido;
 

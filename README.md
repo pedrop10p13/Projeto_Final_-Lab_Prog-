@@ -29,81 +29,32 @@ No Linux, use `make` e `make test`. Para executar os programas, use `./encoder`,
 
 O codificador gera o arquivo `saida.bin`. O decodificador usa apenas esse arquivo para criar `reconstruida.pgm`. Por fim, o avaliador confere se a reconstrução corresponde ao binário, compara os pixels com os da imagem original e mede o tamanho do arquivo comprimido.
 
-Para a amostra do repositório, o resultado esperado é:
+O avaliador acrescenta linhas ao CSV. Para repetir a rodada, execute em uma pasta sem resultados.csv, uma vez por imagem, mantendo os parâmetros 4 auto.
 
-```text
-MSE: 17.6048 | PSNR: 35.67 dB | bpp: 2.0000000000
-```
+## Evolução na categoria A
 
-Cada execução do avaliador acrescenta uma linha ao `resultados.csv` da pasta atual. Para comparar rodadas sem misturar os dados, guarde o CSV anterior ou execute cada rodada em uma pasta separada.
-
-### Como testar outras imagens
-
-Aceitamos imagens PGM em texto (P2) ou em binário (P5), quadradas, com lado de 128, 256, 512 ou 1024 pixels. O valor máximo declarado no cabeçalho deve estar entre 1 e 255. A saída é P5 com máximo 255. Se a entrada usar uma escala menor, os valores são processados sem reescalonamento, o que pode alterar a aparência da imagem.
-
-Os dois últimos argumentos do codificador indicam o lado do bloco e a quantidade de bits por tom. Se forem omitidos, o programa usa `4 8`. No modo fixo, o lado do bloco deve ser uma potência de dois entre 4 e o lado da imagem, e a precisão pode variar de 1 a 8 bits. O modo `auto` usa blocos de 4 × 4.
-
-## O que mudou entre as versões
-
-No AMBTC de referência, calculamos a média dos 16 pixels de cada bloco. Os pixels com intensidade maior ou igual à média formam o grupo claro e os demais formam o grupo escuro. Guardamos a média arredondada de cada grupo e um mapa de 16 bits que indica qual tom usar em cada posição.
-
-Com dois tons de 8 bits e o mapa, cada bloco ocupa 32 bits. Na versão de 7 bits, esse custo cai para 30. Também passamos a ordenar os pixels por intensidade e testar os 15 cortes possíveis entre os dois grupos, além da opção de um único grupo. Escolhemos a divisão com menor erro quadrático e preservamos as posições originais no mapa.
-
-Estas foram as medições com a mesma imagem `4.1.01.pgm` de 256 × 256 pixels. O tamanho inclui o cabeçalho.
-
-| Argumentos | Versão | Bytes | bpp | PSNR |
-|---|---|---:|---:|---:|
-| `4 8` | AMBTC de referência | 16.387 | 2,000366 | 33,46 dB |
-| `4 7` | Escolha do corte com menor erro | 15.363 | 1,875366 | 33,98 dB |
-| `4 auto` | Distribuição de bits entre os blocos | 16.384 | 2,000000 | 35,67 dB |
-
-O modo de 7 bits gerou o menor arquivo. O adaptativo aproveitou os 1.021 bytes que ainda cabiam no limite da categoria e ganhou 1,69 dB em relação a ele.
-
-### Como o modo adaptativo distribui os bits
-
-Em uma região de cor uniforme, basta guardar um tom de cinza. Já em uma região com muitos detalhes, um terceiro tom pode reduzir bastante o erro. O codificador compara as opções abaixo e grava um prefixo para o decodificador saber como ler cada bloco.
-
-| Prefixo | Representação | Custo com o prefixo |
+| Versão | Alteração | PSNR médio em 37 imagens |
 |---|---|---:|
-| `0` | Dois tons de 7 bits e mapa binário | 31 bits |
-| `10` | Um tom de 8 bits, sem mapa | 10 bits |
-| `110` | Dois tons de 8 bits e mapa binário | 35 bits |
-| `111` | Três tons de 8 bits e mapa ternário | 53 bits |
+| acba433 | AMBTC adaptativo com até três tons | 34,9054 dB |
+| Recursiva | Quatro divisões sucessivas por caminho, quantização adaptativa, predição espacial e codificação aritmética | 42,8146 dB |
 
-Para uma imagem com N blocos, podemos gastar até 32N bits. Se cada bloco começar com 31 bits, sobram N bits, dos quais reservamos 24 para o cabeçalho. Sempre que um único tom representa o bloco sem aumentar o erro, economizamos mais 21 bits. Quando todos os pixels são iguais, pulamos a busca pelos cortes.
+## Funcionamento
 
-Com o saldo disponível, damos prioridade às mudanças que mais reduzem o erro por bit adicional. Essa estratégia é gulosa. Ela respeita o limite de tamanho, mas não garante a melhor combinação possível para a imagem inteira.
+Em src/comprimir.c, dividir separa os valores do bloco 4×4 abaixo da média dos demais e repete o processo em cada grupo até quatro níveis. Cada grupo recebe sua média arredondada. Podem surgir até 16 grupos, inclusive grupos de um pixel. Essa extensão ultrapassa o exemplo de três tons do enunciado.
 
-No bloco de três tons, cada posição recebe o índice 0, 1 ou 2. Juntamos os 16 índices em um número de base 3. Como existem 3¹⁶ combinações, o mapa cabe em 26 bits. O decodificador recupera os índices de trás para frente com divisões inteiras e restos por 3.
+A função adaptativo busca por bisseção um passo de quantização em centésimos que caiba em 2 bits por pixel. A contagem inclui o cabeçalho e a finalização. Como os lados aceitos são múltiplos de 8, o preenchimento até o byte seguinte cabe no mesmo limite. A busca não garante ótimo global.
 
-## Organização do código
+O fluxo contém expoentes de lado e bloco, identificador 129 e passo de 16 bits. Em src/aritmetico.h, mapa prevê cada índice pelos vizinhos já conhecidos e codifica a diferença sem perdas. Os índices representam os tons quantizados diretamente. O fluxo não guarda uma árvore nem pares de tons e mapas binários separados. Em src/btc.c o decoder refaz a previsão, soma as diferenças e recupera os tons pela escala. Também lê o formato antigo 128.
 
-Separamos os três programas para que a reconstrução possa ser feita sem acesso à imagem original. As rotinas compartilhadas ficam na biblioteca estática `libambtc.a`, gerada pelo Makefile. Assim, o avaliador consegue conferir a reconstrução usando a mesma função do decodificador.
+## Resultados
 
-| Arquivos | Responsabilidade |
-|---|---|
-| `apps/encoder.c`, `apps/decoder.c` e `apps/avaliador.c` | Receber os argumentos e executar cada etapa. |
-| `include/pgm.h` e `src/pgm.c` | Ler, alocar, salvar e liberar as imagens. |
-| `include/bitstream.h` e `src/bitstream.c` | Empacotar e recuperar os bits do arquivo binário. |
-| `include/btc.h`, `src/comprimir.c` e `src/btc.c` | Definir a interface, escolher a representação dos blocos e reconstruir os pixels. |
-| `tests/teste.c` | Verificar os formatos PGM, a reconstrução de blocos conhecidos, os arquivos inválidos e os resultados da amostra. |
+Nas mesmas 37 imagens oficiais, sem ruler.512.pgm e gray21.512.pgm, a média dos PSNR passou de 34,9054 dB para 42,8146 dB. O máximo foi 1,9998550415 bpp em 5.3.01.pgm. Sem substituição de infinitos. GCC 16.2.0.
 
-O cabeçalho do BIN guarda os expoentes do lado da imagem e do bloco, seguidos da precisão ou do código 128 para o modo adaptativo. Por exemplo, `08 02 80` em hexadecimal identifica uma imagem de 256 × 256 pixels, blocos de 4 × 4 e modo `auto`.
+## Uso de IA na versão recursiva
 
-## Testes com outras imagens
+ChatGPT/Codex auxiliou na implementação da divisão recursiva, predição e codificação aritmética, na integração, documentação e verificação das métricas. Pedidos da equipe incluíram “Faça o melhor ganho possivel em pouco tempo” e “pode usar essa segunda”.
 
-Também comparamos os dois modos otimizados nas 39 imagens disponíveis na coleção [Miscellaneous da USC-SIPI](https://sipi.usc.edu/database/database.php?volume=misc). Para as imagens coloridas, usamos a conversão para cinza com arredondamento de `0,299R + 0,587G + 0,114B`.
-
-| Modo | Maior bpp nas 39 imagens | PSNR médio nas mesmas 38 imagens com resultado finito |
-|---|---:|---:|
-| `4 7` | 1,875366 | 33,49 dB |
-| `4 auto` | 2,000000 | 35,94 dB |
-
-O modo adaptativo melhorou o PSNR nas 39 imagens. Em `ruler.512.pgm`, todos os pixels foram reconstruídos sem erro. Isso dá MSE zero e PSNR infinito. Mantivemos o resultado no CSV e retiramos essa imagem dos dois grupos apenas para calcular as médias da tabela.
-
-Esses dados são experimentais. A conversão da USC-SIPI gerou pixels diferentes dos que estão no arquivo `4.1.01.pgm` do repositório, apesar do nome igual. Para reproduzir os testes automatizados, mantenha a amostra que acompanha o projeto.
-
-## Declaração de uso de IA
+## Declaração de uso de IA nas etapas anteriores
 
 Usamos o ChatGPT (Codex, GPT-6) principalmente para otimizar o compressor e fazer melhorias pontuais no código. Partimos da implementação da equipe e usamos a ferramenta para discutir formas de reduzir o erro, testar a distribuição de bits entre os blocos e simplificar trechos que estavam difíceis de explicar.
 

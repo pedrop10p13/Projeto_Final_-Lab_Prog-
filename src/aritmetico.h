@@ -10,6 +10,7 @@
 #define ARITMETICO_H
 #include "bitstream.h"
 #include <stdint.h>
+#include <stdlib.h>
 
 #define METADE 0x80000000u
 #define QUARTO 0x40000000u
@@ -19,7 +20,7 @@ typedef struct {
     uint32_t inicio, fim, codigo;
     int leitura, pendentes;
     long tamanho;
-    unsigned contagem[64][4][13][2];
+    unsigned contagem[64][17][2];
 } Intervalo;
 
 static void emitir(Intervalo *a, unsigned bit) {
@@ -58,24 +59,62 @@ static unsigned simbolo(Intervalo *a, unsigned bit, unsigned *freq) {
     return bit;
 }
 
-static int coeficiente(Intervalo *a, int valor, int k, int contexto) {
-    unsigned magnitude = valor < 0 ? -valor : valor;
+
+static int diferenca(Intervalo *a, int valor, int contexto) {
+    unsigned mag = abs(valor);
     int n = 0;
-    while (n < 12 && simbolo(a, magnitude >> n != 0, a->contagem[k][contexto][n])) n++;
+    while (n < 8 && simbolo(a, (mag >> n) != 0, a->contagem[contexto][n])) n++;
     if (!n) return 0;
-    unsigned negativo = simbolo(a, valor < 0, NULL);
-    unsigned resultado = 1;
-    for (int i = n - 2; i >= 0; i--)
-        resultado = 2 * resultado + simbolo(a, (magnitude >> i) & 1u, NULL);
-    if (negativo) return -(int)resultado;
-    return (int)resultado;
+    int negativo = simbolo(a, valor < 0, a->contagem[contexto][8]);
+    int v = 1;
+    for (int j = n - 2; j >= 0; j--)
+        v = 2*v + simbolo(a, (mag >> j) & 1u, a->contagem[contexto][9+j]);
+    if (negativo) return -v;
+    return v;
 }
 
-static int contexto_ac(int ativos, int k) {
-    if (ativos == 0) return 0;
-    if (ativos * 4 < k) return 1;
-    if (ativos * 2 < k) return 2;
+static int faixa(int d) {
+    if (!d) return 0;
+    if (d == 1) return 1;
+    if (d < 4) return 2;
     return 3;
+}
+
+static long mapa(Bitstream *bs, unsigned char *indices, int lado, int leitura) {
+    Intervalo a = {.fim = UINT32_MAX, .fluxo = bs, .leitura = leitura};
+    if (leitura) a.codigo = ler_bits(bs, 32);
+    for (int y = 0; y < lado; y++) {
+        for (int x = 0; x < lado; x++) {
+            int i = y * lado + x;
+            int esq = 0;
+            if (x) esq = indices[i-1];
+            int cima = esq;
+            if (y) cima = indices[i-lado];
+            if (!x) esq = cima;
+            int canto = esq, prox = cima;
+            if (x && y) canto = indices[i-lado-1];
+            if (y && x+1 < lado) prox = indices[i-lado+1];
+            int menor = esq, maior = cima;
+            if (esq > cima) { menor = cima; maior = esq; }
+            int pred = esq + cima - canto;
+            if (pred < menor) pred = menor;
+            if (pred > maior) pred = maior;
+            int ctx = 16*faixa(abs(esq-canto)) + 4*faixa(abs(cima-canto))
+                    + faixa(abs(prox-cima));
+            int delta = 0;
+            if (!leitura) delta = indices[i] - pred;
+            int v = pred + diferenca(&a, delta, ctx);
+            if (leitura) {
+                if (bs->erro || v < 0 || v > 255) return 0;
+                indices[i] = (unsigned char)v;
+            }
+        }
+    }
+    if (leitura) return 1;
+    a.pendentes++;
+    emitir(&a, a.inicio >= QUARTO);
+    if (bs) escrever_bits(bs, 0, 30);
+    return 40 + a.tamanho + 30;
 }
 
 #endif

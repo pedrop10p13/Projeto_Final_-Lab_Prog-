@@ -1,48 +1,72 @@
-# Compressão de imagens PGM com DCT 8×8
+# Compressão de imagens PGM com AMBTC
 
 Trabalho final de Laboratório de Programação do IFCE, campus Maracanaú, semestre 2026.2.
 
 **Equipe:** Cláudio Igor Garcês Cariolano, Pedro Vinicius da Silva Gonçalves, Davi Guilherme Alencar e Miguel Silveira Sales.
 
-Participamos da categoria A. O limite de 2 bits por pixel vale para cada arquivo completo, incluindo o cabeçalho e o preenchimento do último byte.
+Escolhemos a categoria A, em que cada imagem comprimida pode ocupar, no máximo, **2 bits por pixel (bpp)**. Com a imagem de exemplo do repositório, nossa primeira versão passou do limite por apenas três bytes. Eram justamente os três bytes do cabeçalho que o decodificador precisa para reconstruir a imagem.
+
+Para resolver isso, começamos reduzindo a quantidade de bits por tom. Depois, percebemos que podíamos aproveitar melhor o espaço disponível se cada bloco usasse uma quantidade diferente de bits. Foi assim que chegamos ao modo `auto`.
 
 ## Como executar
 
-Na raiz do projeto, com GCC e MinGW no Windows, rode os comandos abaixo. O avaliador acrescenta uma linha ao resultados.csv da pasta atual. Para preservar a rodada da competição, execute a demonstração em outra pasta.
+Usamos C11, GCC, GNU Make e `ar`. Na raiz do projeto, compile os programas e rode os testes. No Windows com MinGW, os comandos são:
 
 ```powershell
-mingw32-make -B
+mingw32-make
 mingw32-make test
-New-Item -ItemType Directory -Force demonstracao
-Push-Location demonstracao
-..\encoder.exe ..\4.1.01.pgm saida.bin
-..\decoder.exe saida.bin reconstruida.pgm
-..\avaliador.exe ..\4.1.01.pgm reconstruida.pgm saida.bin
-Pop-Location
 ```
 
-No Linux, use make e make test. Os executáveis ficam na raiz e dispensam a extensão .exe. A entrada pode ser PGM P2 ou P5 quadrado de lado 128, 256, 512 ou 1024 com máximo de 1 a 255. Os argumentos opcionais antigos de bloco e precisão continuam aceitos por compatibilidade e não alteram a DCT.
+Se tudo estiver certo, a última linha será `Testes AMBTC OK`. Para testar o modo adaptativo com a imagem que acompanha o projeto, execute:
 
-## Como comprimimos a imagem
+```powershell
+.\encoder.exe 4.1.01.pgm saida.bin 4 auto
+.\decoder.exe saida.bin reconstruida.pgm
+.\avaliador.exe 4.1.01.pgm reconstruida.pgm saida.bin
+```
 
-Dividimos a imagem em blocos de 8 × 8, subtraímos 128 de cada pixel e aplicamos a transformada discreta de cosseno. O primeiro coeficiente (DC) representa o nível médio do bloco em outra escala. Guardamos a diferença entre ele e o DC anterior, ambos quantizados. Os outros 63 coeficientes (AC) representam variações espaciais e são percorridos em zigue-zague.
+No Linux, use `make` e `make test`. Para executar os programas, use `./encoder`, `./decoder` e `./avaliador` com os mesmos argumentos.
 
-Para um passo Q, arredondamos cada coeficiente dividido por Q. Nos AC, valores com módulo inferior a 0,72 Q viram zero. Assim, podemos gastar menos bits em pequenas oscilações e usar um passo mais fino em outras partes da imagem. A busca binária testa valores de Q em centésimos e conta o fluxo antes de gravar. Guardamos um valor que caiba no limite. A busca não garante o melhor PSNR possível.
+O codificador gera o arquivo `saida.bin`. O decodificador usa apenas esse arquivo para criar `reconstruida.pgm`. Por fim, o avaliador confere se a reconstrução corresponde ao binário, compara os pixels com os da imagem original e mede o tamanho do arquivo comprimido.
 
-A codificação aritmética em src/aritmetico.h reduz um intervalo de 32 bits conforme cada decisão binária. Para representar a magnitude, indicamos quantos bits ela precisa. As probabilidades dessa etapa são atualizadas de acordo com a posição na varredura, a quantidade de coeficientes ativos até ali e o bit da categoria. Sinal e bits restantes usam probabilidades iguais. O decoder repete as mesmas atualizações, sem consultar a imagem original.
+O avaliador acrescenta linhas ao CSV. Para repetir a rodada, execute em uma pasta sem resultados.csv, uma vez por imagem, mantendo os parâmetros 4 auto.
 
-O cabeçalho contém o expoente do lado, o expoente do bloco (3), o identificador do formato e o passo Q multiplicado por 100. Os três primeiros campos ocupam um byte cada e o último ocupa dois. O encoder grava o formato 100. O decoder lê também o formato 99, com prefixos e fim de bloco, do commit a551fba. Para recuperar os pixels, desfazemos a predição, multiplicamos por Q, aplicamos a DCT inversa, somamos 128 e limitamos o resultado a 0–255.
+## Evolução na categoria A
 
-## Resultados da categoria A
+| Versão | Alteração | PSNR médio em 37 imagens |
+|---|---|---:|
+| acba433 | AMBTC adaptativo com até três tons | 34,9054 dB |
+| Recursiva | Quatro divisões sucessivas por caminho, quantização adaptativa, predição espacial e codificação aritmética | 42,8146 dB |
 
-A rodada usou as 37 imagens de imagens_pgm.zip. Por orientação do professor, ruler.512.pgm e gray21.512.pgm ficam fora da avaliação. Calculamos a média aritmética dos 37 valores em dB sem converter PSNR infinito.
+## Funcionamento
 
-| Versão | PSNR médio | Maior bpp | Imagem no máximo |
-|---|---:|---:|---|
-| DCT com prefixos (a551fba) | 39,64 dB | 1,9998779297 | 5.1.10.pgm |
-| DCT com codificação aritmética | 43,07 dB | 2,0000000000 | 4.2.03.pgm |
+Em src/comprimir.c, dividir separa os valores do bloco 4×4 abaixo da média dos demais e repete o processo em cada grupo até quatro níveis. Cada grupo recebe sua média arredondada. Podem surgir até 16 grupos, inclusive grupos de um pixel. Essa extensão ultrapassa o exemplo de três tons do enunciado.
 
-O resultados.csv contém somente a segunda rodada. A qualidade aumentou nas 37 imagens. Para reproduzir a medição, use uma pasta vazia e execute os três programas uma vez para cada original, mantendo o mesmo binário para o decoder e o avaliador.
+A função adaptativo busca por bisseção um passo de quantização em centésimos que caiba em 2 bits por pixel. A contagem inclui o cabeçalho e a finalização. Como os lados aceitos são múltiplos de 8, o preenchimento até o byte seguinte cabe no mesmo limite. A busca não garante ótimo global.
+
+O fluxo contém expoentes de lado e bloco, identificador 129 e passo de 16 bits. Em src/aritmetico.h, mapa prevê cada índice pelos vizinhos já conhecidos e codifica a diferença sem perdas. Os índices representam os tons quantizados diretamente. O fluxo não guarda uma árvore nem pares de tons e mapas binários separados. Em src/btc.c o decoder refaz a previsão, soma as diferenças e recupera os tons pela escala. Também lê o formato antigo 128.
+
+## Resultados
+
+Nas mesmas 37 imagens oficiais, sem ruler.512.pgm e gray21.512.pgm, a média dos PSNR passou de 34,9054 dB para 42,8146 dB. O máximo foi 1,9998550415 bpp em 5.3.01.pgm. Sem substituição de infinitos. GCC 16.2.0.
+
+## Uso de IA na versão recursiva
+
+ChatGPT/Codex auxiliou na implementação da divisão recursiva, predição e codificação aritmética, na integração, documentação e verificação das métricas. Pedidos da equipe incluíram “Faça o melhor ganho possivel em pouco tempo” e “pode usar essa segunda”.
+
+## Declaração de uso de IA nas etapas anteriores
+
+Usamos o ChatGPT (Codex, GPT-6) principalmente para otimizar o compressor e fazer melhorias pontuais no código. Partimos da implementação da equipe e usamos a ferramenta para discutir formas de reduzir o erro, testar a distribuição de bits entre os blocos e simplificar trechos que estavam difíceis de explicar.
+
+A ferramenta também ajudou a escrever e revisar partes do codificador e do decodificador em `src/comprimir.c` e `src/btc.c`, das rotinas de PGM e bitstream, dos cabeçalhos em `include/` e dos três programas em `apps/`. Tivemos apoio na criação dos testes, no Makefile e na revisão deste README.
+
+Para conferir as sugestões, compilamos o projeto com GCC, rodamos os testes de `tests/teste.c` e comparamos os resultados nas 39 imagens. Por exemplo, testamos um filtro para suavizar as bordas dos blocos e decidimos deixá-lo de fora porque o PSNR médio caiu. Na revisão final, trocamos expressões ternárias por condicionais mais fáceis de acompanhar e evitamos cálculos repetidos em blocos uniformes. Conferimos que os binários, as reconstruções e o CSV continuaram idênticos aos da versão anterior.
+
+Alguns trechos dos pedidos que fizemos à ferramenta:
+
+- “Organize tudo para que eu clone o repositorio do projeto e o organize perfeitamente.”
+- “Elimine elementos desnecessarios e otimize.”
+- “Não faça grandes mudanças por favor, principalmente nos codigos que competem aos outros, apenas otimize.”
 
 ## Testes para a apresentação
 
@@ -50,6 +74,6 @@ O alvo `mingw32-make test` também gera um gradiente com barras finas em 128 × 
 
 A função testar_padrao verifica o tamanho do BIN, as dimensões reconstruídas e um erro absoluto médio inferior a 20 níveis de cinza nesses padrões. Esse último limite é um critério interno para detectar falhas grosseiras. A competição usa PSNR. Os testes adicionais não entram no CSV oficial e não modificam a compressão.
 
-## Uso de IA
+## Uso de IA no histórico da equipe (inclui a versão DCT anterior)
 
 Usamos ChatGPT/Codex e Gemini (Plus) para apoiar a implementação, revisar e otimizar o código. O ChatGPT/Codex ajudou a implementar a codificação aritmética, ajustar a quantização, adaptar os testes e conferir as medições, além de auxiliar na documentação e em partes das versões anteriores do compressor, do decoder, da biblioteca e do avaliador. O Gemini (Plus) auxiliou na transição inicial de AMBTC para DCT 8×8, na conferência dos resultados e do limite de bpp nas 37 imagens oficiais, na organização dos comandos de teste em PowerShell, na preparação de resumos da equipe e na compreensão conceitual e documentação do código.

@@ -49,8 +49,9 @@ static int avaliar(const ImagemPGM *a, const ImagemPGM *b, const char *nome, con
         return 0;
     }
     if (!ftell(csv)) fprintf(csv, "imagem,largura,altura,bytes,bpp,mse,psnr,parametros\n");
-    const char *modo = "modo=dct-prefixo";
-    if (p.bits == DCT_ARITMETICA) modo = "modo=dct-aritmetica";
+    char modo[32];
+    if (p.bits == ADAPTATIVO) strcpy(modo, "modo=auto");
+    else snprintf(modo, sizeof modo, "bits=%d", p.bits);
     fprintf(csv, "%s,%d,%d,%ld,%.10f,%.8f,%.8f,bloco=%d;%s\n",
             nome, p.lado, p.lado, bytes, bpp, mse, psnr, p.bloco, modo);
     int ok = !ferror(csv);

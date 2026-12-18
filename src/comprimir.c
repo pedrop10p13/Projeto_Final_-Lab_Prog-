@@ -7,22 +7,7 @@
 /****************************************************************************************************************************/
 
 #include "btc.h"
-#include <math.h>
 #include <stdlib.h>
-
-#define PI 3.14159265358979323846
-
-
-static const int ZIGZAG[64] = {
-     0,  1,  8, 16,  9,  2,  3, 10,
-    17, 24, 32, 25, 18, 11,  4,  5,
-    12, 19, 26, 33, 40, 48, 41, 34,
-    27, 20, 13,  6,  7, 14, 21, 28,
-    35, 42, 49, 56, 57, 50, 43, 36,
-    29, 22, 15, 23, 30, 37, 44, 51,
-    58, 59, 52, 45, 38, 31, 39, 46,
-    53, 60, 61, 54, 47, 55, 62, 63
-};
 
 static int expoente(int n) {
     int e = 0;
@@ -33,113 +18,174 @@ static int expoente(int n) {
     return e;
 }
 
-static void dct_8x8(const double pix[64], double out[64]) {
-    static double c[8][8];
-    static int init = 0;
-    if (!init) {
-        for (int u = 0; u < 8; u++) {
-            double alpha = (u == 0) ? sqrt(1.0 / 8.0) : sqrt(2.0 / 8.0);
-            for (int x = 0; x < 8; x++)
-                c[u][x] = alpha * cos((2.0 * x + 1.0) * u * PI / 16.0);
+static int custo(int soma, int n, int tom) {
+    return tom * (n * tom - 2 * soma);
+}
+
+typedef struct {
+    int a, b, erro;
+    unsigned mapa;
+} Dupla;
+
+typedef struct {
+    int soma[17], ordem[16];
+    unsigned mapa[17];
+} Amostras;
+
+static Amostras ordenar(const ImagemPGM *img, int x, int y) {
+    Amostras s = {0};
+    int pixels[16];
+    for (int i = 0; i < 16; i++) {
+        pixels[i] = img->dados[(y + i / 4) * img->largura + x + i % 4];
+        int j = i;
+        while (j && pixels[s.ordem[j - 1]] > pixels[i]) {
+            s.ordem[j] = s.ordem[j - 1];
+            j--;
         }
-        init = 1;
+        s.ordem[j] = i;
     }
-    double tmp[64];
-    for (int y = 0; y < 8; y++) {
-        for (int u = 0; u < 8; u++) {
-            double s = 0.0;
-            for (int x = 0; x < 8; x++) s += pix[y * 8 + x] * c[u][x];
-            tmp[y * 8 + u] = s;
-        }
+    s.mapa[0] = 65535u;
+    for (int i = 0; i < 16; i++) {
+        s.soma[i+1] = s.soma[i] + pixels[s.ordem[i]];
+        s.mapa[i+1] = s.mapa[i] & ~(1u << (15 - s.ordem[i]));
     }
-    for (int u = 0; u < 8; u++) {
-        for (int v = 0; v < 8; v++) {
-            double s = 0.0;
-            for (int y = 0; y < 8; y++) s += tmp[y * 8 + u] * c[v][y];
-            out[v * 8 + u] = s;
-        }
+    return s;
+}
+
+static int tom(int soma, int n, int bits) {
+    if (bits == 7) {
+        int codigo = soma / (2 * n);
+        return 2 * codigo + 1;
     }
+    return (soma + n / 2) / n;
+}
+
+static Dupla dupla(const Amostras *s, int bits) {
+    int total = s->soma[16];
+    int t = tom(total, 16, bits);
+    Dupla d = {t, t, custo(total, 16, t), 65535u};
+    for (int k = 1; k < 16; k++) {
+        int soma = s->soma[k];
+        int b = tom(soma, k, bits);
+        int a = tom(total - soma, 16 - k, bits);
+        int erro = custo(soma, k, b) + custo(total - soma, 16 - k, a);
+        if (erro < d.erro) d = (Dupla){a, b, erro, s->mapa[k]};
+    }
+    return d;
+}
+
+static void escrever_dupla(Bitstream *bs, Dupla d, int bits) {
+    escrever_bits(bs, d.a >> (8 - bits), bits);
+    escrever_bits(bs, d.b >> (8 - bits), bits);
+    escrever_bits(bs, d.mapa, 16);
 }
 
 #include "aritmetico.h"
 
-static long codificar(Bitstream *bs, const double *coefs, int nblocos, int q_int) {
-    Intervalo a = {.fim = UINT32_MAX, .fluxo = bs};
-    double q = q_int / 100.0;
-    int anterior = 0;
-    for (int b = 0; b < nblocos; b++) {
-        const double *cf = coefs + b * 64;
-        int dc = (int)round(cf[0] / q);
-        coeficiente(&a, dc - anterior, 0, 0);
-        anterior = dc;
-        int ativos = 0;
-        for (int k = 1; k < 64; k++) {
-            double v = cf[ZIGZAG[k]] / q;
-            int valor = (int)round(v);
-            if (fabs(v) < 0.72) valor = 0;
-            coeficiente(&a, valor, k, contexto_ac(ativos, k));
-            if (valor) ativos++;
+static void dividir(const Amostras *s, int ini, int fim, int nivel, unsigned char *tons) {
+    int soma = s->soma[fim] - s->soma[ini];
+    int n = fim - ini;
+    int corte = ini;
+    while (corte < fim && (s->soma[corte+1] - s->soma[corte])*n < soma) corte++;
+    if (nivel && corte > ini && corte < fim) {
+        dividir(s, ini, corte, nivel-1, tons);
+        dividir(s, corte, fim, nivel-1, tons);
+        return;
+    }
+    int t = (soma + n/2) / n;
+    for (int i = ini; i < fim; i++) tons[s->ordem[i]] = (unsigned char)t;
+}
+
+static int adaptativo(Bitstream *bs, const ImagemPGM *img) {
+    int lado = img->largura, total = lado * lado;
+    unsigned char *tons = malloc(total), *indices = malloc(total);
+    if (!tons || !indices) {
+        free(tons);
+        free(indices);
+        return 0;
+    }
+    for (int y = 0; y < lado; y += 4)
+        for (int x = 0; x < lado; x += 4) {
+            Amostras s = ordenar(img,x,y);
+            unsigned char bloco[16];
+            dividir(&s,0,16,4,bloco);
+            for (int i = 0; i < 16; i++)
+                tons[(y+i/4)*lado+x+i%4] = bloco[i];
+        }
+    int lo = 100, hi = 25500, escolhido = 0;
+    while (lo <= hi) {
+        int q = (lo + hi)/2;
+        for (int i = 0; i < total; i++) indices[i] = (100*tons[i]+q/2)/q;
+        if (mapa(NULL, indices, lado, 0) <= 2L*total) {
+            escolhido = q;
+            hi = q - 1;
+        } else lo = q + 1;
+    }
+    if (escolhido) {
+        escrever_bits(bs, escolhido, 16);
+        for (int i = 0; i < total; i++) indices[i] = (100*tons[i]+escolhido/2)/escolhido;
+        mapa(bs, indices, lado, 0);
+    }
+    free(tons);
+    free(indices);
+    return escolhido && !bs->erro;
+}
+
+static void codificar_bloco(Bitstream *bs, const ImagemPGM *img, int x, int y,
+                            int bloco, int bits) {
+    if (bloco == 4 && bits == 7) {
+        Amostras s = ordenar(img, x, y);
+        escrever_dupla(bs, dupla(&s, 7), 7);
+        return;
+    }
+    int total = bloco * bloco;
+    long soma = 0, soma_alta = 0;
+    int altos = 0;
+    for (int j = 0; j < bloco; j++)
+        for (int i = 0; i < bloco; i++)
+            soma += img->dados[(y + j) * img->largura + x + i];
+
+    double media = (double)soma / total;
+    for (int j = 0; j < bloco; j++) {
+        for (int i = 0; i < bloco; i++) {
+            int pixel = img->dados[(y + j) * img->largura + x + i];
+            if (pixel >= media) {
+                soma_alta += pixel;
+                altos++;
+            }
         }
     }
-    a.pendentes++;
-    emitir(&a, a.inicio >= QUARTO);
-    if (bs) escrever_bits(bs, 0, 30);
-    return 40 + a.tamanho + 30;
+    int baixos = total - altos;
+    int alto = (int)((soma_alta + altos / 2) / altos);
+    int baixo = alto;
+    if (baixos > 0) {
+        long soma_baixa = soma - soma_alta;
+        baixo = (int)((soma_baixa + baixos / 2) / baixos);
+    }
+    escrever_bits(bs, alto >> (8 - bits), bits);
+    escrever_bits(bs, baixo >> (8 - bits), bits);
+    for (int j = 0; j < bloco; j++)
+        for (int i = 0; i < bloco; i++)
+            escrever_bits(bs, img->dados[(y + j) * img->largura + x + i] >= media, 1);
 }
 
 int comprimir_ambtc(const ImagemPGM *img, const char *saida, int bloco, int bits) {
-    if (!img || !img->dados || img->largura != img->altura) return 0;
+    if (!img || !img->dados || img->largura != img->altura || bloco < 4
+        || bloco > img->largura || (bloco & (bloco - 1)) || bits < 1 || (bits > 8 && !(bits == ADAPTATIVO && bloco == 4)))
+        return 0;
     int lado = img->largura;
     if (lado != 128 && lado != 256 && lado != 512 && lado != 1024) return 0;
-    (void)bloco;
-    (void)bits;
-    
-    int nb_lado = lado / 8;
-    int nblocos = nb_lado * nb_lado;
-    double *coefs = malloc((size_t)nblocos * 64 * sizeof(double));
-    if (!coefs) return 0;
-
-    int b = 0;
-    for (int by = 0; by < lado; by += 8) {
-        for (int bx = 0; bx < lado; bx += 8) {
-            double pix[64];
-            for (int y = 0; y < 8; y++)
-                for (int x = 0; x < 8; x++)
-                    pix[y * 8 + x] = (double)img->dados[(by + y) * lado + (bx + x)] - 128.0;
-            dct_8x8(pix, &coefs[b * 64]);
-            b++;
-        }
-    }
-
-    long orcamento = 2L * lado * lado;
-    int lo = 100, hi = 25000, melhor_q = 0;
-    while (lo <= hi) {
-        int mid = lo + (hi - lo) / 2;
-        if (codificar(NULL, coefs, nblocos, mid) <= orcamento) {
-            melhor_q = mid;
-            hi = mid - 1;
-        } else {
-            lo = mid + 1;
-        }
-    }
-
-    if (!melhor_q) {
-        melhor_q = 65535;
-        if (codificar(NULL, coefs, nblocos, melhor_q) > orcamento) {
-            free(coefs);
-            return 0;
-        }
-    }
     Bitstream *bs = abrir_bitstream_escrita(saida);
-    if (!bs) {
-        free(coefs);
-        return 0;
-    }
+    if (!bs) return 0;
     escrever_bits(bs, expoente(lado), 8);
-    escrever_bits(bs, 3, 8);
-    escrever_bits(bs, DCT_ARITMETICA, 8);
-    escrever_bits(bs, melhor_q, 16);
-    codificar(bs, coefs, nblocos, melhor_q);
-    free(coefs);
+    escrever_bits(bs, expoente(bloco), 8);
+    escrever_bits(bs, bits, 8);
+    if (bits == ADAPTATIVO) {
+        int ok = adaptativo(bs, img);
+        return fechar_bitstream_escrita(bs) && ok;
+    }
+    for (int y = 0; y < lado && !bs->erro; y += bloco)
+        for (int x = 0; x < lado && !bs->erro; x += bloco)
+            codificar_bloco(bs, img, x, y, bloco, bits);
     return fechar_bitstream_escrita(bs);
 }
